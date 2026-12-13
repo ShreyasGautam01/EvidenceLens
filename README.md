@@ -19,11 +19,12 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation** and **M1 - Ingestion** are implemented: project
-scaffold, configuration, domain models, SQLite store with versioned migrations and an
-FTS5 index, CLI, CI, and structure-aware ingestion for PDF, Markdown and plain text
-with exact character spans and a section tree. Retrieval and grounded generation
-follow in M2-M8 (see [docs/roadmap.md](docs/roadmap.md)).
+Milestones **M0 - Foundation**, **M1 - Ingestion** and **M2 - Indexing** are
+implemented: project scaffold, configuration, domain models, SQLite store with
+versioned migrations and an FTS5 index, CLI, CI, structure-aware ingestion for PDF,
+Markdown and plain text, and retrieval units with local embeddings, BM25 and exact
+vector search. Grounded answer generation follows in M3-M8
+(see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
 
@@ -53,7 +54,13 @@ evidencelens db status         # show the current schema version
 evidencelens add FILE...       # ingest PDF/Markdown/text documents
 evidencelens docs list         # list ingested documents
 evidencelens docs show ID      # show a document's section tree
+evidencelens index [ID...]     # chunk + embed documents (--no-embeddings for lexical only)
+evidencelens search QUERY      # search units (--mode lexical|dense, --limit N)
 ```
+
+The first `index` run downloads the embedding model (BGE-small by default, ~130 MB)
+from Hugging Face and caches it locally. `--no-embeddings` builds a lexical-only index
+without any model download.
 
 Global options (before the command): `--data-dir PATH`, `--log-level LEVEL`,
 `--json-logs`.
@@ -80,6 +87,7 @@ src/evidencelens/
   errors.py         exception hierarchy
   logging.py        human and JSON log output
   ingest/           parsers, normalization, section trees, ingestion service
+  index/            chunking, embeddings, indexing service, lexical/dense search
   models/           domain models (document tree, query traces)
   store/            SQLite lifecycle, migrations, FTS5 index
   utils/            hashing and deterministic ids

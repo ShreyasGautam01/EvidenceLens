@@ -15,7 +15,7 @@ def test_nesting_parents_and_paths() -> None:
     assert top.parent_id == root.id
     assert child.parent_id == top.id
     assert second.parent_id == root.id
-    assert child.path == "Top › Child"
+    assert child.path == "Top > Child"
     assert top.level == 1
     assert child.level == 2
 

@@ -66,3 +66,21 @@ def test_add_and_docs_commands(tmp_path: Path) -> None:
     shown = runner.invoke(app, ["--data-dir", str(data_dir), "docs", "show", document_id])
     assert shown.exit_code == 0, shown.output
     assert "Note" in shown.output
+
+
+def test_index_and_search_commands(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    source = tmp_path / "note.md"
+    source.write_text(
+        "# Note\n\nHybrid retrieval combines lexical and dense signals.\n", encoding="utf-8"
+    )
+    runner.invoke(app, ["--data-dir", str(data_dir), "add", str(source)])
+
+    indexed = runner.invoke(app, ["--data-dir", str(data_dir), "index", "--no-embeddings"])
+    assert indexed.exit_code == 0, indexed.output
+    assert "units" in indexed.output
+
+    found = runner.invoke(app, ["--data-dir", str(data_dir), "search", "retrieval"])
+    assert found.exit_code == 0, found.output
+    assert "retrieval" in found.output.lower()

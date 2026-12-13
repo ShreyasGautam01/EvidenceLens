@@ -13,7 +13,7 @@ from evidencelens.ingest.blocks import BlockKind, ParsedDocument
 from evidencelens.models.document import Section
 from evidencelens.utils.hashing import stable_id
 
-_PATH_SEPARATOR = " › "
+_PATH_SEPARATOR = " > "
 
 
 @dataclass

@@ -17,7 +17,7 @@ milestones build towards; M0 implements the foundation.
 CLI / FastAPI
    └── services: ingest · index · retrieve · reason · generate · verify · evaluate
          └── ports: Parser · Embedder · Reranker · LLM · VectorIndex · Store
-               └── adapters: pypdf/pdfplumber · sentence-transformers · cross-encoder
+               └── adapters: pypdf/pdfplumber · fastembed (ONNX) · cross-encoder
                              · OpenAI-compatible/Anthropic/Ollama · NumPy/FAISS · SQLite
 ```
 

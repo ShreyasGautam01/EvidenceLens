@@ -1,0 +1,93 @@
+"""Tests for lexical and dense unit search."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from evidencelens.index.indexer import Indexer
+from evidencelens.index.search import search_dense, search_lexical
+from evidencelens.ingest.service import Ingestor
+from evidencelens.store.database import Database
+from tests.fakes import BagOfWordsEmbedder
+
+VOCABULARY = [
+    "retrieval",
+    "lexical",
+    "dense",
+    "reranking",
+    "evidence",
+    "hybrid",
+    "signals",
+    "precision",
+    "vectors",
+    "search",
+]
+
+DOCUMENT = """# Retrieval
+
+Hybrid retrieval fuses lexical and dense signals.
+
+## Reranking
+
+Reranking improves precision of retrieved evidence.
+
+## Vectors
+
+Dense vectors enable semantic search.
+"""
+
+
+@pytest.fixture()
+def database(tmp_path: Path) -> Database:
+    database = Database(tmp_path / "data" / "evidencelens.db")
+    database.initialize()
+    source = tmp_path / "paper.md"
+    source.write_text(DOCUMENT, encoding="utf-8")
+    ingested = Ingestor(database).ingest_path(source)
+    Indexer(database, BagOfWordsEmbedder(VOCABULARY), target_tokens=64).index_document(
+        ingested.document_id
+    )
+    return database
+
+
+def test_lexical_search_finds_term(database: Database) -> None:
+    hits = search_lexical(database, "reranking", limit=3)
+    assert hits
+    assert "reranking" in hits[0].text.lower()
+
+
+def test_lexical_search_handles_special_characters(database: Database) -> None:
+    hits = search_lexical(database, "what is (retrieval)?", limit=3)
+    assert hits
+    assert all(hit.unit_id for hit in hits)
+
+
+def test_lexical_search_with_no_terms_returns_empty(database: Database) -> None:
+    assert search_lexical(database, "?!", limit=3) == []
+
+
+def test_dense_search_ranks_matching_chunk_first(database: Database) -> None:
+    hits = search_dense(
+        database, BagOfWordsEmbedder(VOCABULARY), "dense vectors semantic search", limit=3
+    )
+    assert hits
+    assert "dense vectors" in hits[0].text.lower()
+
+
+def test_dense_search_without_embeddings_returns_empty(tmp_path: Path) -> None:
+    database = Database(tmp_path / "empty" / "evidencelens.db")
+    database.initialize()
+    hits = search_dense(database, BagOfWordsEmbedder(VOCABULARY), "retrieval", limit=3)
+    assert hits == []
+
+
+def test_hits_carry_exact_spans(database: Database) -> None:
+    hits = search_lexical(database, "precision", limit=1)
+    assert hits
+    with database.session() as conn:
+        document = conn.execute(
+            "SELECT content FROM documents WHERE id = ?", (hits[0].document_id,)
+        ).fetchone()
+    assert document["content"][hits[0].char_start : hits[0].char_end] == hits[0].text

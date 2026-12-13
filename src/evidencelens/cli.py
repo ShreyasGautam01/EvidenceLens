@@ -17,6 +17,7 @@ from rich.table import Table
 from evidencelens import __version__
 from evidencelens.config import Settings, load_settings
 from evidencelens.errors import EvidenceLensError, IngestionError
+from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
 from evidencelens.store.database import Database
@@ -47,6 +48,21 @@ def _settings(ctx: typer.Context) -> Settings:
     if not isinstance(settings, Settings):
         _fail("internal error: settings were not initialised", code=70)
     return settings
+
+
+def _resolve_document_ids(database: Database, prefixes: list[str]) -> list[str]:
+    resolved: list[str] = []
+    with database.session() as conn:
+        for prefix in prefixes:
+            rows = conn.execute(
+                "SELECT id FROM documents WHERE id LIKE ?", (f"{prefix}%",)
+            ).fetchall()
+            if not rows:
+                _fail(f"document not found: {prefix}")
+            if len(rows) > 1:
+                _fail(f"ambiguous document id prefix: {prefix}")
+            resolved.append(str(rows[0]["id"]))
+    return resolved
 
 
 def _fts5_available() -> bool:
@@ -213,6 +229,90 @@ def add(
         )
     if failures:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def index(
+    ctx: typer.Context,
+    document_ids: Annotated[
+        list[str] | None,
+        typer.Argument(help="Document ids (or prefixes); all documents when omitted."),
+    ] = None,
+    no_embeddings: Annotated[
+        bool, typer.Option("--no-embeddings", help="Build only the lexical index.")
+    ] = False,
+) -> None:
+    """Chunk and index documents for retrieval."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    if document_ids:
+        ids = _resolve_document_ids(database, document_ids)
+    else:
+        with database.session() as conn:
+            ids = [
+                str(row["id"])
+                for row in conn.execute("SELECT id FROM documents ORDER BY ingested_at")
+            ]
+    if not ids:
+        console.print("no documents to index")
+        return
+
+    embedder = None if no_embeddings else FastEmbedEmbedder(settings.embedding_model)
+    indexer = Indexer(database, embedder, target_tokens=settings.chunk_target_tokens)
+    try:
+        for document_id in ids:
+            result = indexer.index_document(document_id)
+            console.print(
+                f"indexed {document_id}: {result.units} units"
+                f" ({result.embedded} embedded, {result.reused} reused)"
+            )
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+
+@app.command()
+def search(
+    ctx: typer.Context,
+    query: Annotated[str, typer.Argument(help="Search query.")],
+    mode: Annotated[str, typer.Option("--mode", help="lexical or dense.")] = "lexical",
+    limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 5,
+) -> None:
+    """Search indexed units (a low-level view of the retrieval layer)."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    try:
+        if mode == "lexical":
+            hits = search_lexical(database, query, limit)
+        elif mode == "dense":
+            hits = search_dense(database, FastEmbedEmbedder(settings.embedding_model), query, limit)
+        else:
+            _fail("mode must be 'lexical' or 'dense'")
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+    if not hits:
+        console.print("no matches")
+        return
+
+    table = Table(title=f"Search: {query} ({mode})")
+    table.add_column("score", justify="right")
+    table.add_column("unit")
+    table.add_column("breadcrumb")
+    table.add_column("text")
+    for hit in hits:
+        table.add_row(
+            f"{hit.score:.3f}",
+            hit.unit_id[:12],
+            escape(hit.breadcrumb),
+            escape(hit.text[:120]),
+        )
+    console.print(table)
 
 
 @docs_app.command("list")

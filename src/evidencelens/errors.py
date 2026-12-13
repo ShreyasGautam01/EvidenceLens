@@ -27,6 +27,10 @@ class IngestionError(EvidenceLensError):
     """A document could not be parsed or normalized."""
 
 
+class IndexingError(EvidenceLensError):
+    """Chunking, embedding or index maintenance failed."""
+
+
 class RetrievalError(EvidenceLensError):
     """Retrieval pipeline failure."""
 

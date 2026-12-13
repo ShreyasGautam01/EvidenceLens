@@ -1,6 +1,6 @@
 # Roadmap
 
-Completed: **M0 Foundation**, **M1 Ingestion**.
+Completed: **M0 Foundation**, **M1 Ingestion**, **M2 Indexing**.
 
 | Milestone | Scope | Exit criteria |
 |---|---|---|
