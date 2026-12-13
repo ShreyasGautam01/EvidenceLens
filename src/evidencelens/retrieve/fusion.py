@@ -28,6 +28,7 @@ class RetrievedUnit:
     fused_score: float
     ranks: dict[str, int] = field(default_factory=dict)
     rerank_score: float | None = None
+    expanded_from: str | None = None
 
     @property
     def score(self) -> float:

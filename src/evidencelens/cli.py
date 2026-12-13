@@ -426,6 +426,9 @@ def ask(
     use_cache: Annotated[
         bool, typer.Option("--cache", help="Cache LLM responses in the local database.")
     ] = False,
+    no_expand: Annotated[
+        bool, typer.Option("--no-expand", help="Disable neighbor context expansion.")
+    ] = False,
     collection: Annotated[
         str | None, typer.Option("--collection", "-c", help="Restrict to a collection.")
     ] = None,
@@ -464,6 +467,7 @@ def ask(
         llm,
         planner=planner,
         use_mmr=not no_mmr,
+        expand_context=not no_expand,
         verification=verification,
         min_support_ratio=min_support,
         context_budget_tokens=context_budget,

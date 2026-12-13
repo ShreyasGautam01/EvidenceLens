@@ -9,8 +9,9 @@ import pytest
 from evidencelens.index.indexer import Indexer
 from evidencelens.index.search import search_dense, search_lexical
 from evidencelens.ingest.service import Ingestor
+from evidencelens.retrieve import HybridRetriever
 from evidencelens.store.database import Database
-from tests.fakes import BagOfWordsEmbedder
+from tests.fakes import BagOfWordsEmbedder, KeywordReranker
 
 VOCABULARY = [
     "retrieval",
@@ -91,3 +92,25 @@ def test_hits_carry_exact_spans(database: Database) -> None:
             "SELECT content FROM documents WHERE id = ?", (hits[0].document_id,)
         ).fetchone()
     assert document["content"][hits[0].char_start : hits[0].char_end] == hits[0].text
+
+
+def test_reranker_receives_breadcrumb_context(database: Database) -> None:
+    reranker = KeywordReranker()
+    retriever = HybridRetriever(database, BagOfWordsEmbedder(VOCABULARY), reranker)
+    retriever.retrieve("dense vectors", limit=3)
+    assert reranker.calls
+    _, documents = reranker.calls[0]
+    assert any(document.startswith("Retrieval > Vectors\n") for document in documents)
+
+
+def test_reranker_can_receive_text_only(database: Database) -> None:
+    reranker = KeywordReranker()
+    retriever = HybridRetriever(
+        database,
+        BagOfWordsEmbedder(VOCABULARY),
+        reranker,
+        rerank_include_breadcrumb=False,
+    )
+    retriever.retrieve("dense vectors", limit=3)
+    _, documents = reranker.calls[0]
+    assert all(not document.startswith("Retrieval >") for document in documents)

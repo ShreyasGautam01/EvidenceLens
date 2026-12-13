@@ -38,6 +38,7 @@ class RetrievalConfig:
     name: str
     mode: str = "hybrid"
     rerank: bool = False
+    rerank_context: bool = True
     mmr: bool = False
     mmr_lambda: float = 0.5
 
@@ -181,7 +182,12 @@ def _retrieve(
             for hit in search_dense(database, embedder, question, limit=k)
         ]
     if config.mode == "hybrid":
-        retriever = HybridRetriever(database, embedder, reranker if config.rerank else None)
+        retriever = HybridRetriever(
+            database,
+            embedder,
+            reranker if config.rerank else None,
+            rerank_include_breadcrumb=config.rerank_context,
+        )
         # Retrieve the full pool first: MMR can only diversify a candidate
         # set larger than the final result.
         pool = retriever.retrieve(question, candidate_k=candidate_k, limit=candidate_k)

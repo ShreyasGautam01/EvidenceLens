@@ -11,6 +11,17 @@ from evidencelens.retrieve.rerank import Reranker
 from evidencelens.store.database import Database
 
 
+def rerank_text(unit: RetrievedUnit, *, include_breadcrumb: bool = True) -> str:
+    """Text shown to the cross-encoder.
+
+    The breadcrumb carries the document and section context a short passage
+    often needs ("93% improvement" means little without the experiment name).
+    """
+    if include_breadcrumb and unit.breadcrumb:
+        return f"{unit.breadcrumb}\n{unit.text}"
+    return unit.text
+
+
 class HybridRetriever:
     """Two-stage retriever: recall-oriented fusion, then precision rerank."""
 
@@ -21,11 +32,13 @@ class HybridRetriever:
         reranker: Reranker | None = None,
         *,
         rrf_k: int = 60,
+        rerank_include_breadcrumb: bool = True,
     ) -> None:
         self._database = database
         self._embedder = embedder
         self._reranker = reranker
         self._rrf_k = rrf_k
+        self._rerank_include_breadcrumb = rerank_include_breadcrumb
 
     def retrieve(
         self,
@@ -54,7 +67,13 @@ class HybridRetriever:
             return fused[:limit]
 
         candidates = fused[:candidate_k]
-        scores = self._reranker.rerank(query, [unit.text for unit in candidates])
+        scores = self._reranker.rerank(
+            query,
+            [
+                rerank_text(unit, include_breadcrumb=self._rerank_include_breadcrumb)
+                for unit in candidates
+            ],
+        )
         reranked = [
             replace(unit, rerank_score=score)
             for unit, score in zip(candidates, scores, strict=True)

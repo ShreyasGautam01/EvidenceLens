@@ -179,11 +179,35 @@ HAVING COUNT(*) > 0;
 UPDATE units SET generation_id = 'gen_legacy' WHERE embedding IS NOT NULL;
 """
 
+_V5_SQL = """
+-- Precise page provenance: character offset -> source page.
+ALTER TABLE documents ADD COLUMN page_map_json TEXT;
+
+-- Parser blocks are persisted so chunking can distinguish tables, code and
+-- text instead of flattening everything into prose.
+CREATE TABLE blocks (
+    id          TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    section_id  TEXT REFERENCES sections(id) ON DELETE SET NULL,
+    ordinal     INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    char_start  INTEGER NOT NULL,
+    char_end    INTEGER NOT NULL,
+    page_start  INTEGER,
+    page_end    INTEGER
+);
+
+CREATE INDEX idx_blocks_document ON blocks(document_id);
+CREATE INDEX idx_blocks_section ON blocks(section_id);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
     Migration(3, "cache LLM responses", _V3_SQL),
     Migration(4, "embedding index generations", _V4_SQL),
+    Migration(5, "page maps and persisted blocks", _V5_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

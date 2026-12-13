@@ -22,7 +22,8 @@ from evidencelens.index.generations import (
     get_generation,
     record_dimension,
 )
-from evidencelens.models.document import Section, utc_now
+from evidencelens.ingest.pages import PageMap
+from evidencelens.models.document import PersistedBlock, Section, utc_now
 from evidencelens.store.database import Database
 from evidencelens.utils.hashing import stable_id
 
@@ -62,7 +63,8 @@ class Indexer:
         """Index one document into a generation (the active one by default)."""
         with self._database.session() as conn:
             document = conn.execute(
-                "SELECT id, content FROM documents WHERE id = ?", (document_id,)
+                "SELECT id, content, page_map_json FROM documents WHERE id = ?",
+                (document_id,),
             ).fetchone()
             if document is None:
                 raise IndexingError(f"document not found: {document_id}")
@@ -97,11 +99,31 @@ class Indexer:
                 )
             )
             content = str(document["content"] or "")
+            blocks = tuple(
+                PersistedBlock(
+                    id=row["id"],
+                    document_id=row["document_id"],
+                    section_id=row["section_id"],
+                    ordinal=row["ordinal"],
+                    kind=row["kind"],
+                    text=row["text"],
+                    char_start=row["char_start"],
+                    char_end=row["char_end"],
+                    page_start=row["page_start"],
+                    page_end=row["page_end"],
+                )
+                for row in conn.execute(
+                    "SELECT * FROM blocks WHERE document_id = ? ORDER BY ordinal",
+                    (document_id,),
+                )
+            )
             chunks = chunk_document(
                 document_id=document_id,
                 content=content,
                 sections=sections,
                 target_tokens=self._target_tokens,
+                blocks=blocks,
+                page_map=PageMap.from_json(document["page_map_json"]),
             )
 
             # Namespace unit ids by generation so two generations can

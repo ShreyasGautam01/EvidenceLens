@@ -76,6 +76,7 @@ def test_answers_with_citations_and_full_trace(database: Database) -> None:
     assert [stage.name for stage in trace.stages] == [
         "plan",
         "retrieval",
+        "expansion",
         "context",
         "generation",
         "citation_check",

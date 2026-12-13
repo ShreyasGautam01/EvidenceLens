@@ -116,3 +116,14 @@ class Unit(SpanRecord):
     token_count: int | None = Field(default=None, ge=0)
     embedding_model: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class PersistedBlock(SpanRecord):
+    """A parser block stored for structure-aware chunking."""
+
+    id: str
+    document_id: str
+    section_id: str | None = None
+    ordinal: int = Field(ge=0)
+    kind: str
+    text: str

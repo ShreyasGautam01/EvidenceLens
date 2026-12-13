@@ -28,7 +28,14 @@ query traces, query classification and planning, multi-query retrieval, comparat
 topic splitting, MMR diversity, claim-level verification with confidence and abstention
 policies, a reproducible retrieval-ablation harness, a local FastAPI service with a
 trace-inspector UI, an opt-in LLM cache, and documented benchmarks.
-See [docs/roadmap.md](docs/roadmap.md) for the full breakdown.
+
+Post-release hardening (**R1-R3**) is also complete: provider capability profiles,
+citation-scoped verification with support tiers, generation-safe embedding indexes,
+collection scoping, atomic checksummed migrations, untrusted-evidence prompt
+boundaries, evaluation schema v2 with stable quote labels and graded metrics with
+bootstrap CIs, answer/abstention/selective-risk reporting, precise page provenance,
+persisted blocks with table/code units, selective context expansion and explicit token
+accounting. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Requirements
 

@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from evidencelens.generate.citations import parse_citations, unknown_citations
-from evidencelens.generate.context import Evidence, assemble_evidence
+from evidencelens.generate.context import Evidence, assemble_evidence, evidence_cost
 from evidencelens.generate.llm import LLM
 from evidencelens.generate.prompts import build_messages
+from evidencelens.generate.tokens import ApproximateTokenCounter, TokenCounter
 from evidencelens.models.trace import TraceStatus
 from evidencelens.reason.planner import HeuristicPlanner, QueryPlanner
 from evidencelens.reason.query import QueryType
+from evidencelens.retrieve.expansion import expand_context
 from evidencelens.retrieve.fusion import merge_units
 from evidencelens.retrieve.mmr import mmr_select
 from evidencelens.retrieve.retriever import HybridRetriever
@@ -61,6 +63,10 @@ class AnswerService:
         verification: VerificationMode = VerificationMode.BASIC,
         min_support_ratio: float = 0.6,
         use_mmr: bool = True,
+        expand_context: bool = True,
+        max_expansions: int = 2,
+        expansion_budget_tokens: int = 400,
+        token_counter: TokenCounter | None = None,
         context_budget_tokens: int = 3000,
         candidate_k: int = 50,
     ) -> None:
@@ -72,6 +78,10 @@ class AnswerService:
         self._verification = verification
         self._policy = VerificationPolicy(mode=verification, min_support_ratio=min_support_ratio)
         self._use_mmr = use_mmr
+        self._expand_context = expand_context
+        self._max_expansions = max_expansions
+        self._expansion_budget = expansion_budget_tokens
+        self._token_counter = token_counter or ApproximateTokenCounter()
         self._context_budget = context_budget_tokens
         self._candidate_k = candidate_k
 
@@ -117,10 +127,32 @@ class AnswerService:
                     for unit in merged[:10]
                 ]
 
+            if self._expand_context and merged:
+                with recorder.stage("expansion") as data:
+                    expansion = expand_context(
+                        self._database,
+                        merged,
+                        question,
+                        max_expansions=self._max_expansions,
+                        budget_tokens=self._expansion_budget,
+                    )
+                    merged = list(expansion.units)
+                    data["expanded"] = list(expansion.expanded)
+
             with recorder.stage("context") as data:
-                evidence = assemble_evidence(merged, budget_tokens=self._context_budget)
+                evidence = assemble_evidence(
+                    merged,
+                    budget_tokens=self._context_budget,
+                    counter=self._token_counter,
+                    preserve_order=True,
+                )
+                used = sum(evidence_cost(item, self._token_counter) for item in evidence)
                 data["evidence"] = [item.id for item in evidence]
                 data["unit_ids"] = [item.unit_id for item in evidence]
+                data["token_counter"] = self._token_counter.name
+                data["budget"] = self._context_budget
+                data["used_tokens"] = used
+                data["budget_overflow"] = used > self._context_budget
 
             if not evidence:
                 trace_id = recorder.finish(answer=ABSTENTION_MESSAGE, status=TraceStatus.ABSTAINED)

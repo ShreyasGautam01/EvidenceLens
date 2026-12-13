@@ -27,18 +27,22 @@ experimental rather than architectural.
 ## Data model
 
 ```
-Collection → Document → Section (tree) → Unit (retrievable leaf, char span)
+Collection → Document → Section (tree) → Block → Unit (retrievable leaf, char span)
 Query → QueryTrace → Stage → Evidence → Answer → Claim → Citation → Unit(span)
 ```
 
-- **Document**: one source file, content-hashed for idempotent re-ingestion.
+- **Document**: one source file, content-hashed for idempotent re-ingestion, plus a
+  page map from character offsets to source pages.
 - **Section**: heading-tree node with a path/breadcrumb and page range.
+- **Block**: a normalized parser block (heading, paragraph, table, code) persisted
+  with its span, section and pages so chunking can distinguish structure.
 - **Unit**: the retrieval leaf. Small enough to embed precisely, linked to its parent
   section so context can be expanded at generation time. Every unit keeps an exact
   character span into the normalized source text, so citations are substrings, never
   regenerated quotes.
 - **QueryTrace**: the persisted record of one question: plan, stages, timings,
-  candidates, reranking, selected evidence, claims, verification verdicts and answer.
+  candidates, reranking, expansions, selected evidence, token accounting, claims,
+  verification verdicts and answer.
 
 ## Storage
 
@@ -58,13 +62,15 @@ exact baseline.
    aggregative, follow-up, unanswerable) and build a retrieval plan.
 2. **Candidate generation** - hybrid retrieval: BM25 + dense embeddings, fused with
    Reciprocal Rank Fusion, with metadata filters.
-3. **Reranking** - cross-encoder on the fused top-N, then diversity (MMR).
-4. **Context assembly** - budgeted, de-duplicated, source-grouped evidence with stable
-   evidence ids and exact spans.
-5. **Grounded generation** - answer with mandatory `[E#]` citations.
-6. **Verification** - split into atomic claims, check entailment against cited
-   evidence, drop or regenerate unsupported claims, abstain when support is
-   insufficient.
+3. **Reranking** - cross-encoder over the fused top-N (breadcrumb + passage by
+   default), then diversity (MMR) when the question type benefits.
+4. **Selective expansion** - adjacent units of the same section are added only when
+   they share query terms, within a small budget, and each expansion is traced.
+5. **Context assembly** - budgeted with an explicit token counter, de-duplicated,
+   order-preserving evidence with stable evidence ids and exact spans.
+6. **Grounded generation** - answer with mandatory `[E#]` citations.
+7. **Verification** - split into atomic claims, check entailment against *cited*
+   evidence only, diagnose attribution errors, abstain under policy.
 
 Verification modes: `basic` annotates low-support answers and reports confidence,
 `strict` abstains on low support or any contradiction, `off` skips the extra model

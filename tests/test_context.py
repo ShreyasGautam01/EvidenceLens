@@ -49,3 +49,27 @@ def test_skips_oversized_items_when_budget_remains() -> None:
         budget_tokens=40,
     )
     assert [item.unit_id for item in evidence] == ["u1", "u3"]
+
+
+def test_preserve_order_keeps_input_order() -> None:
+    evidence = assemble_evidence(
+        [_unit("u1", "low", 0.1), _unit("u2", "high", 0.9)], preserve_order=True
+    )
+    assert [item.unit_id for item in evidence] == ["u1", "u2"]
+
+
+def test_custom_token_counter_limits_selection() -> None:
+    class FixedCounter:
+        name = "fixed-100"
+
+        def count(self, text: str) -> int:
+            return 100
+
+    evidence = assemble_evidence(
+        [_unit("u1", "a", 0.9), _unit("u2", "b", 0.8)],
+        budget_tokens=150,
+        counter=FixedCounter(),
+    )
+    # The first item is always kept (documented soft-budget policy); the
+    # second cannot fit.
+    assert [item.unit_id for item in evidence] == ["u1"]

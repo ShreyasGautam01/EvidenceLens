@@ -76,11 +76,15 @@ class ScriptedLLM:
 class KeywordReranker:
     """Reranker double scoring by query/passage token overlap."""
 
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
     @property
     def model_name(self) -> str:
         return "test/keyword"
 
     def rerank(self, query: str, documents: Sequence[str]) -> list[float]:
+        self.calls.append((query, list(documents)))
         query_tokens = set(_TOKEN.findall(query.lower()))
         return [
             float(len(query_tokens & set(_TOKEN.findall(document.lower()))))

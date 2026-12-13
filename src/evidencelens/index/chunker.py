@@ -1,19 +1,25 @@
 """Structure-aware chunking.
 
 Documents are split into retrievable units that never cross a section
-boundary. Each section contributes only its *direct* text (the text not
-owned by a child section), so every character of the document belongs to
-exactly one unit. Units are packed up to a token budget at paragraph,
-sentence or word boundaries, and always keep an exact character span into
-the stored document text.
+boundary. Each section contributes only its direct text (not owned by a
+child section), so every character belongs to exactly one unit.
+
+When persisted blocks are available, tables and code stay atomic units with
+their own kind while prose is packed up to a token budget at paragraph,
+sentence or word boundaries. Page spans come from the document's page map
+when available, so citations point at the actual page, not the section.
 """
 
 from __future__ import annotations
 
+import bisect
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from evidencelens.models.document import Section, UnitKind
+from evidencelens.ingest.blocks import BlockKind
+from evidencelens.ingest.pages import PageMap
+from evidencelens.models.document import PersistedBlock, Section, UnitKind
 from evidencelens.utils.hashing import content_hash, stable_id
 
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
@@ -49,6 +55,8 @@ def chunk_document(
     content: str,
     sections: tuple[Section, ...],
     target_tokens: int = 320,
+    blocks: Sequence[PersistedBlock] = (),
+    page_map: PageMap | None = None,
 ) -> tuple[Chunk, ...]:
     """Chunk a document along its section tree."""
     if not content or not sections:
@@ -61,13 +69,39 @@ def chunk_document(
     for siblings in children.values():
         siblings.sort(key=lambda section: section.char_start)
 
+    block_starts = [block.char_start for block in blocks]
     chunks: list[Chunk] = []
     for section in sorted(sections, key=lambda section: section.char_start):
         for segment_start, segment_end in _direct_segments(
             section, children.get(section.id, []), len(content)
         ):
-            spans = _pieces(content, segment_start, segment_end, target_tokens)
-            chunks.extend(_pack(content, spans, section, document_id, target_tokens))
+            segment_blocks = _blocks_in_segment(blocks, block_starts, segment_start, segment_end)
+            if segment_blocks:
+                chunks.extend(
+                    _chunk_with_blocks(
+                        content,
+                        segment_start,
+                        segment_end,
+                        segment_blocks,
+                        section,
+                        document_id,
+                        target_tokens,
+                        page_map,
+                    )
+                )
+            else:
+                spans = _pieces(content, segment_start, segment_end, target_tokens)
+                chunks.extend(
+                    _pack(
+                        content,
+                        spans,
+                        section,
+                        document_id,
+                        target_tokens,
+                        UnitKind.TEXT,
+                        page_map,
+                    )
+                )
 
     chunks.sort(key=lambda chunk: chunk.char_start)
     return tuple(replace(chunk, ordinal=ordinal) for ordinal, chunk in enumerate(chunks))
@@ -93,6 +127,94 @@ def _direct_segments(
         for segment_start, segment_end in segments
         if segment_end > segment_start
     ]
+
+
+def _blocks_in_segment(
+    blocks: Sequence[PersistedBlock], starts: Sequence[int], seg_start: int, seg_end: int
+) -> list[PersistedBlock]:
+    if not blocks:
+        return []
+    index = max(0, bisect.bisect_right(starts, seg_start) - 1)
+    selected: list[PersistedBlock] = []
+    for block in blocks[index:]:
+        if block.char_start >= seg_end:
+            break
+        if block.char_end > seg_start:
+            selected.append(block)
+    return selected
+
+
+def _chunk_with_blocks(
+    content: str,
+    seg_start: int,
+    seg_end: int,
+    blocks: Sequence[PersistedBlock],
+    section: Section,
+    document_id: str,
+    target_tokens: int,
+    page_map: PageMap | None,
+) -> list[Chunk]:
+    chunks: list[Chunk] = []
+    text_spans: list[tuple[int, int]] = []
+
+    def flush_text() -> None:
+        if text_spans:
+            chunks.extend(
+                _pack(
+                    content,
+                    list(text_spans),
+                    section,
+                    document_id,
+                    target_tokens,
+                    UnitKind.TEXT,
+                    page_map,
+                )
+            )
+            text_spans.clear()
+
+    for block in blocks:
+        start = max(block.char_start, seg_start)
+        end = min(block.char_end, seg_end)
+        if end <= start:
+            continue
+        if block.kind in (BlockKind.TABLE.value, BlockKind.CODE.value):
+            flush_text()
+            kind = UnitKind.TABLE if block.kind == BlockKind.TABLE.value else UnitKind.CODE
+            chunks.append(_make_chunk(content, start, end, section, document_id, kind, page_map))
+        else:
+            text_spans.extend(_split_span(content, start, end, target_tokens))
+    flush_text()
+    return chunks
+
+
+def _make_chunk(
+    content: str,
+    start: int,
+    end: int,
+    section: Section,
+    document_id: str,
+    kind: UnitKind,
+    page_map: PageMap | None,
+) -> Chunk:
+    text = content[start:end]
+    if page_map is not None:
+        page_start, page_end = page_map.page_range(start, end)
+    else:
+        page_start, page_end = section.page_start, section.page_end
+    return Chunk(
+        id=stable_id("unit", document_id, str(start), str(end), content_hash(text)),
+        document_id=document_id,
+        section_id=section.id,
+        kind=kind,
+        text=text,
+        breadcrumb=section.path,
+        char_start=start,
+        char_end=end,
+        page_start=page_start,
+        page_end=page_end,
+        token_count=estimate_tokens(text),
+        ordinal=0,
+    )
 
 
 def _split_with_offsets(text: str, pattern: re.Pattern[str]) -> list[tuple[int, str]]:
@@ -160,6 +282,8 @@ def _pack(
     section: Section,
     document_id: str,
     target_tokens: int,
+    kind: UnitKind,
+    page_map: PageMap | None,
 ) -> list[Chunk]:
     chunks: list[Chunk] = []
     current_start: int | None = None
@@ -169,23 +293,15 @@ def _pack(
         nonlocal current_start, current_end
         if current_start is None:
             return
-        text = content[current_start:current_end]
         chunks.append(
-            Chunk(
-                id=stable_id(
-                    "unit", document_id, str(current_start), str(current_end), content_hash(text)
-                ),
-                document_id=document_id,
-                section_id=section.id,
-                kind=UnitKind.TEXT,
-                text=text,
-                breadcrumb=section.path,
-                char_start=current_start,
-                char_end=current_end,
-                page_start=section.page_start,
-                page_end=section.page_end,
-                token_count=estimate_tokens(text),
-                ordinal=0,
+            _make_chunk(
+                content,
+                current_start,
+                current_end,
+                section,
+                document_id,
+                kind,
+                page_map,
             )
         )
         current_start = None

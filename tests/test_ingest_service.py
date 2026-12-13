@@ -88,3 +88,22 @@ def test_missing_file_is_rejected(tmp_path: Path) -> None:
     database = _database(tmp_path)
     with pytest.raises(IngestionError):
         Ingestor(database).ingest_path(tmp_path / "absent.md")
+
+
+def test_ingest_persists_blocks_and_page_map(tmp_path: Path) -> None:
+    source = tmp_path / "paper.md"
+    source.write_text("# Title\n\nBody paragraph.\n\n## Sub\n\nMore.\n", encoding="utf-8")
+    database = _database(tmp_path)
+
+    result = Ingestor(database).ingest_path(source)
+
+    assert result.blocks > 0
+    with database.session() as conn:
+        document = conn.execute(
+            "SELECT page_map_json FROM documents WHERE id = ?", (result.document_id,)
+        ).fetchone()
+        blocks = conn.execute(
+            "SELECT COUNT(*) AS n FROM blocks WHERE document_id = ?", (result.document_id,)
+        ).fetchone()
+    assert document["page_map_json"] == "[]"
+    assert blocks["n"] == result.blocks
