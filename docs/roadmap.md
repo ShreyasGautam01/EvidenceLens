@@ -1,5 +1,7 @@
 # Roadmap
 
+Completed: **M0 Foundation**, **M1 Ingestion**.
+
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | **M0 Foundation** | uv project, config, logging, domain models, SQLite store + migrations, FTS5, CLI (`doctor`, `db`), CI, tests, docs | lint, mypy and tests green; `evidencelens doctor` works; CI passes |

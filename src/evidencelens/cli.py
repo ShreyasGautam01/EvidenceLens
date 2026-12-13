@@ -11,11 +11,13 @@ from typing import Annotated, Never
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from evidencelens import __version__
 from evidencelens.config import Settings, load_settings
-from evidencelens.errors import EvidenceLensError
+from evidencelens.errors import EvidenceLensError, IngestionError
+from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
 from evidencelens.store.database import Database
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
@@ -28,6 +30,8 @@ app = typer.Typer(
 )
 db_app = typer.Typer(help="Database lifecycle commands.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+docs_app = typer.Typer(help="Inspect ingested documents.", no_args_is_help=True)
+app.add_typer(docs_app, name="docs")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -176,6 +180,116 @@ def doctor(ctx: typer.Context) -> None:
     console.print(table)
     if failures:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def add(
+    ctx: typer.Context,
+    paths: Annotated[list[Path], typer.Argument(help="Files to ingest (PDF, Markdown, text).")],
+    collection: Annotated[
+        str, typer.Option("--collection", "-c", help="Collection name.")
+    ] = "default",
+) -> None:
+    """Ingest documents into the library."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    ingestor = Ingestor(database, collection=collection)
+    failures = 0
+    for path in paths:
+        try:
+            result = ingestor.ingest_path(path)
+        except IngestionError as exc:
+            err_console.print(f"[red]error:[/red] {path}: {exc}")
+            failures += 1
+            continue
+        state = "unchanged" if result.skipped else "ingested"
+        color = "yellow" if result.skipped else "green"
+        console.print(
+            f"[{color}]{state}[/{color}] {path} -> {result.document_id}"
+            f" ({result.sections} sections)"
+        )
+    if failures:
+        raise typer.Exit(code=1)
+
+
+@docs_app.command("list")
+def docs_list(ctx: typer.Context) -> None:
+    """List ingested documents."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        console.print("no documents yet; run 'evidencelens db init' and 'evidencelens add FILE'")
+        return
+
+    with database.session() as conn:
+        rows = conn.execute(
+            "SELECT d.id, d.title, d.format, d.source_uri,"
+            " (SELECT COUNT(*) FROM sections s WHERE s.document_id = d.id) AS sections"
+            " FROM documents d ORDER BY d.ingested_at"
+        ).fetchall()
+
+    if not rows:
+        console.print("no documents ingested yet")
+        return
+
+    table = Table(title="Documents")
+    table.add_column("id")
+    table.add_column("title")
+    table.add_column("format")
+    table.add_column("sections", justify="right")
+    table.add_column("source")
+    for row in rows:
+        table.add_row(
+            str(row["id"])[:12],
+            escape(str(row["title"] or "")),
+            str(row["format"]),
+            str(row["sections"]),
+            escape(str(row["source_uri"])),
+        )
+    console.print(table)
+
+
+@docs_app.command("show")
+def docs_show(
+    ctx: typer.Context,
+    document_id: Annotated[str, typer.Argument(help="Document id or unique id prefix.")],
+) -> None:
+    """Show the section tree of a document."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    with database.session() as conn:
+        rows = conn.execute(
+            "SELECT id, title, format, length(content) AS length FROM documents WHERE id LIKE ?",
+            (f"{document_id}%",),
+        ).fetchall()
+        if not rows:
+            _fail(f"document not found: {document_id}")
+        if len(rows) > 1:
+            _fail(f"ambiguous document id prefix: {document_id}")
+        document = rows[0]
+        sections = conn.execute(
+            "SELECT level, path, char_start, char_end, page_start, page_end"
+            " FROM sections WHERE document_id = ? ORDER BY char_start, level",
+            (document["id"],),
+        ).fetchall()
+
+    console.print(
+        f"[bold]{escape(str(document['title'] or document['id']))}[/bold]"
+        f" ({document['format']}, {document['length']} chars)"
+    )
+    for section in sections:
+        indent = "  " * int(section["level"])
+        pages = ""
+        if section["page_start"] is not None:
+            pages = f" pp.{section['page_start']}-{section['page_end']}"
+        line = f"{indent}{section['path']}  [{section['char_start']}:{section['char_end']}]{pages}"
+        console.print(escape(line), highlight=False)
 
 
 @db_app.command("init")

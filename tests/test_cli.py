@@ -46,3 +46,23 @@ def test_db_status_without_database(tmp_path: Path) -> None:
     result = runner.invoke(app, ["--data-dir", str(tmp_path / "nothing"), "db", "status"])
     assert result.exit_code == 0
     assert "no database" in result.output
+
+
+def test_add_and_docs_commands(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    source = tmp_path / "note.md"
+    source.write_text("# Note\n\nBody text.\n", encoding="utf-8")
+
+    added = runner.invoke(app, ["--data-dir", str(data_dir), "add", str(source)])
+    assert added.exit_code == 0, added.output
+    assert "ingested" in added.output
+
+    listing = runner.invoke(app, ["--data-dir", str(data_dir), "docs", "list"])
+    assert listing.exit_code == 0, listing.output
+    assert "Note" in listing.output
+
+    document_id = added.output.split("-> ")[1].split()[0]
+    shown = runner.invoke(app, ["--data-dir", str(data_dir), "docs", "show", document_id])
+    assert shown.exit_code == 0, shown.output
+    assert "Note" in shown.output

@@ -66,6 +66,7 @@ class Document(BaseRecord):
     content_hash: str
     size_bytes: int | None = None
     metadata: dict[str, str] = Field(default_factory=dict)
+    content: str | None = Field(default=None, repr=False)
     ingested_at: datetime = Field(default_factory=utc_now)
 
 
@@ -97,7 +98,7 @@ class Section(SpanRecord):
     document_id: str
     parent_id: str | None = None
     ordinal: int = Field(ge=0)
-    level: int = Field(ge=1)
+    level: int = Field(ge=0, description="0 is the document root; headings are 1..6")
     title: str | None = None
     path: str
 

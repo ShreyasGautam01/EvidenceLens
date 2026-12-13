@@ -19,10 +19,11 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestone **M0 - Foundation** is implemented: project scaffold, configuration, domain
-models, SQLite store with versioned migrations and an FTS5 index, CLI skeleton, CI and
-tests. Ingestion, retrieval and grounded generation follow in M1-M8
-(see [docs/roadmap.md](docs/roadmap.md)).
+Milestones **M0 - Foundation** and **M1 - Ingestion** are implemented: project
+scaffold, configuration, domain models, SQLite store with versioned migrations and an
+FTS5 index, CLI, CI, and structure-aware ingestion for PDF, Markdown and plain text
+with exact character spans and a section tree. Retrieval and grounded generation
+follow in M2-M8 (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
 
@@ -49,6 +50,9 @@ evidencelens version           # print the version
 evidencelens doctor            # environment and configuration diagnostics
 evidencelens db init           # create the data directory and apply migrations
 evidencelens db status         # show the current schema version
+evidencelens add FILE...       # ingest PDF/Markdown/text documents
+evidencelens docs list         # list ingested documents
+evidencelens docs show ID      # show a document's section tree
 ```
 
 Global options (before the command): `--data-dir PATH`, `--log-level LEVEL`,
@@ -75,6 +79,7 @@ src/evidencelens/
   config.py         settings and precedence rules
   errors.py         exception hierarchy
   logging.py        human and JSON log output
+  ingest/           parsers, normalization, section trees, ingestion service
   models/           domain models (document tree, query traces)
   store/            SQLite lifecycle, migrations, FTS5 index
   utils/            hashing and deterministic ids

@@ -125,8 +125,15 @@ CREATE TABLE traces (
 CREATE INDEX idx_traces_created ON traces(created_at);
 """
 
+_V2_SQL = """
+-- The normalized full text every span refers to. Stored so citations can
+-- always be reconstructed as exact substrings.
+ALTER TABLE documents ADD COLUMN content TEXT;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
+    Migration(2, "store normalized document text", _V2_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0
