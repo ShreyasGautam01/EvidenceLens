@@ -54,6 +54,7 @@ def test_initialize_creates_schema(database: Database) -> None:
         "units",
         "units_fts",
         "traces",
+        "llm_cache",
         "schema_migrations",
     } <= tables
 

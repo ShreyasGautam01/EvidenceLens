@@ -35,6 +35,9 @@ dev = [
 [project.scripts]
 evidencelens = "evidencelens.cli:main"
 
+[project.urls]
+Repository = "https://github.com/ShreyasGautam01/EvidenceLens"
+
 [tool.hatch.version]
 path = "src/evidencelens/__init__.py"
 

@@ -131,9 +131,20 @@ _V2_SQL = """
 ALTER TABLE documents ADD COLUMN content TEXT;
 """
 
+_V3_SQL = """
+-- Opt-in cache of LLM responses, keyed by model + prompt + sampling params.
+CREATE TABLE llm_cache (
+    key        TEXT PRIMARY KEY,
+    model      TEXT NOT NULL,
+    response   TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
+    Migration(3, "cache LLM responses", _V3_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

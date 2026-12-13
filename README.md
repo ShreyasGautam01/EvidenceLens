@@ -19,16 +19,16 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation** through **M7 - Interfaces** are implemented:
-project scaffold, configuration, domain models, SQLite store with versioned migrations
-and an FTS5 index, CLI, CI, structure-aware ingestion for PDF, Markdown and plain text,
-retrieval units with local embeddings, BM25 and exact vector search, hybrid retrieval
-with RRF and cross-encoder reranking, budgeted evidence assembly, grounded generation
-with citations, persisted query traces, query classification and planning, multi-query
-retrieval, comparative topic splitting, MMR diversity, claim-level verification with
-confidence and abstention policies, a reproducible retrieval-ablation harness, and a
-local FastAPI service with a trace-inspector UI. Final hardening follows in M8
-(see [docs/roadmap.md](docs/roadmap.md)).
+All milestones **M0-M8** are implemented: project scaffold, configuration, domain
+models, SQLite store with versioned migrations and an FTS5 index, CLI, CI,
+structure-aware ingestion for PDF, Markdown and plain text, retrieval units with local
+embeddings, BM25 and exact vector search, hybrid retrieval with RRF and cross-encoder
+reranking, budgeted evidence assembly, grounded generation with citations, persisted
+query traces, query classification and planning, multi-query retrieval, comparative
+topic splitting, MMR diversity, claim-level verification with confidence and abstention
+policies, a reproducible retrieval-ablation harness, a local FastAPI service with a
+trace-inspector UI, an opt-in LLM cache, and documented benchmarks.
+See [docs/roadmap.md](docs/roadmap.md) for the full breakdown.
 
 ## Requirements
 
@@ -138,3 +138,5 @@ CI runs the same checks on every push to `main` and on pull requests.
 
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
+- [Benchmarks](docs/benchmarks.md)
+- [Examples](examples/README.md)

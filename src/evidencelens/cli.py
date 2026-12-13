@@ -22,7 +22,8 @@ from evidencelens.answer import AnswerService
 from evidencelens.config import Settings, load_settings
 from evidencelens.errors import EvidenceLensError, IngestionError
 from evidencelens.evaluate import DEFAULT_CONFIGS, load_dataset, run_ablation
-from evidencelens.generate.llm import OpenAICompatibleLLM
+from evidencelens.generate.cache import CachingLLM
+from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
@@ -118,6 +119,12 @@ def _nearest_existing_parent(path: Path) -> Path | None:
     return None
 
 
+def _show_version(value: bool) -> None:
+    if value:
+        console.print(f"evidencelens {__version__}")
+        raise typer.Exit()
+
+
 @app.callback()
 def root(
     ctx: typer.Context,
@@ -130,8 +137,18 @@ def root(
     json_logs: Annotated[
         bool, typer.Option("--json-logs", help="Emit structured JSON log lines.")
     ] = False,
+    show_version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_show_version,
+            is_eager=True,
+            help="Show the version and exit.",
+        ),
+    ] = False,
 ) -> None:
     """Global options shared by every command."""
+    del show_version  # handled by the eager callback
     overrides: dict[str, object] = {}
     if data_dir is not None:
         overrides["data_dir"] = data_dir
@@ -369,6 +386,9 @@ def ask(
         float,
         typer.Option("--min-support", min=0.0, max=1.0, help="Abstention support threshold."),
     ] = 0.6,
+    use_cache: Annotated[
+        bool, typer.Option("--cache", help="Cache LLM responses in the local database.")
+    ] = False,
 ) -> None:
     """Answer a question with citations and a recorded trace."""
     settings = _settings(ctx)
@@ -381,7 +401,9 @@ def ask(
     except ValueError:
         _fail("verification must be 'off', 'basic' or 'strict'")
 
-    llm = _llm(settings)
+    llm: LLM = _llm(settings)
+    if use_cache:
+        llm = CachingLLM(llm, database)
     planner: QueryPlanner
     if planner_mode == "heuristic":
         planner = HeuristicPlanner()
