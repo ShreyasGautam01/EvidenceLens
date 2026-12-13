@@ -33,10 +33,19 @@ class HybridRetriever:
         *,
         candidate_k: int = 50,
         limit: int = 10,
+        collection_id: str | None = None,
     ) -> list[RetrievedUnit]:
         """Return the best units for a query, best first."""
-        lexical = search_lexical(self._database, query, limit=candidate_k)
-        dense = search_dense(self._database, self._embedder, query, limit=candidate_k)
+        lexical = search_lexical(
+            self._database, query, limit=candidate_k, collection_id=collection_id
+        )
+        dense = search_dense(
+            self._database,
+            self._embedder,
+            query,
+            limit=candidate_k,
+            collection_id=collection_id,
+        )
         fused = fuse_hits({"lexical": lexical, "dense": dense}, k=self._rrf_k)
         if not fused:
             return []

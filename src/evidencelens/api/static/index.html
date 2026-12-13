@@ -241,7 +241,7 @@
         <div class="meta">
           <span class="pill ${result.status === "succeeded" ? "ok" : "warn"}">${escapeHtml(result.status)}</span>
           ${result.citations.map((citation) => `<span class="pill">${escapeHtml(citation)}</span>`).join("")}
-          ${result.confidence ? `<span class="pill">confidence: ${escapeHtml(result.confidence)}</span>` : ""}
+          ${result.support_tier ? `<span class="pill">support tier: ${escapeHtml(result.support_tier)}</span>` : ""}
           ${result.support_ratio !== null && result.support_ratio !== undefined ? `<span class="pill">support: ${(result.support_ratio * 100).toFixed(0)}%</span>` : ""}
         </div>
         <div class="meta">trace: ${escapeHtml(result.trace_id)}</div>`;

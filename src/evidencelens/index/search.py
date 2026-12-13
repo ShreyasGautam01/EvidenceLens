@@ -3,6 +3,10 @@
 Exact vector search is the correctness baseline: it is fast enough for
 local corpora and gives ground truth against which any ANN index can later
 be measured.
+
+Both search paths are generation-scoped: vectors from different embedding
+configurations are never compared, and superseded generations are never
+returned. Both accept an optional collection filter.
 """
 
 from __future__ import annotations
@@ -13,10 +17,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from evidencelens.errors import RetrievalError
 from evidencelens.index.embedding import Embedder
+from evidencelens.index.generations import active_generation
 from evidencelens.store.database import Database
 
 _TOKEN = re.compile(r"[A-Za-z0-9_]+")
+
+_COLUMNS = (
+    "u.id, u.document_id, u.text, u.breadcrumb, u.char_start, u.char_end, u.page_start, u.page_end"
+)
 
 
 @dataclass(frozen=True)
@@ -42,33 +52,46 @@ def _fts_query(query: str) -> str:
     return " OR ".join(f'"{token}"' for token in tokens)
 
 
-def search_lexical(database: Database, query: str, limit: int = 10) -> list[SearchHit]:
+def _hit(row: sqlite3.Row, score: float) -> SearchHit:
+    return SearchHit(
+        unit_id=str(row["id"]),
+        document_id=str(row["document_id"]),
+        text=str(row["text"]),
+        breadcrumb=str(row["breadcrumb"]),
+        score=score,
+        char_start=int(row["char_start"]),
+        char_end=int(row["char_end"]),
+        page_start=row["page_start"],
+        page_end=row["page_end"],
+    )
+
+
+def search_lexical(
+    database: Database,
+    query: str,
+    limit: int = 10,
+    *,
+    collection_id: str | None = None,
+) -> list[SearchHit]:
     """BM25 search over unit text and breadcrumbs."""
     match = _fts_query(query)
     if not match:
         return []
     with database.session() as conn:
+        active = active_generation(conn)
+        active_id = active.id if active is not None else None
         rows = conn.execute(
-            "SELECT u.id, u.document_id, u.text, u.breadcrumb, u.char_start, u.char_end,"
-            " u.page_start, u.page_end, bm25(units_fts) AS score"
-            " FROM units_fts JOIN units u ON u.rowid = units_fts.rowid"
-            " WHERE units_fts MATCH ? ORDER BY score LIMIT ?",
-            (match, limit),
+            f"SELECT {_COLUMNS}, bm25(units_fts) AS score"
+            " FROM units_fts"
+            " JOIN units u ON u.rowid = units_fts.rowid"
+            " JOIN documents d ON d.id = u.document_id"
+            " WHERE units_fts MATCH ?"
+            "   AND (? IS NULL OR u.generation_id = ?)"
+            "   AND (? IS NULL OR d.collection_id = ?)"
+            " ORDER BY score LIMIT ?",
+            (match, active_id, active_id, collection_id, collection_id, limit),
         ).fetchall()
-    return [
-        SearchHit(
-            unit_id=str(row["id"]),
-            document_id=str(row["document_id"]),
-            text=str(row["text"]),
-            breadcrumb=str(row["breadcrumb"]),
-            score=-float(row["score"]),
-            char_start=int(row["char_start"]),
-            char_end=int(row["char_end"]),
-            page_start=row["page_start"],
-            page_end=row["page_end"],
-        )
-        for row in rows
-    ]
+    return [_hit(row, -float(row["score"])) for row in rows]
 
 
 def search_dense(
@@ -76,15 +99,29 @@ def search_dense(
     embedder: Embedder,
     query: str,
     limit: int = 10,
+    *,
+    collection_id: str | None = None,
 ) -> list[SearchHit]:
-    """Exact cosine search over stored unit embeddings."""
+    """Exact cosine search over stored unit embeddings of the active generation."""
     if not query.strip():
         return []
     query_vector = np.asarray(embedder.embed([query])[0], dtype=np.float32)
+
     with database.session() as conn:
+        active = active_generation(conn)
+        if active is None:
+            return []
+        if active.config_hash != embedder.config.config_hash():
+            raise RetrievalError(
+                "active index was built with a different embedding configuration"
+                f" ({active.embedding_model}); run 'evidencelens index --rebuild'"
+            )
         rows = conn.execute(
-            "SELECT id, document_id, text, breadcrumb, char_start, char_end,"
-            " page_start, page_end, embedding FROM units WHERE embedding IS NOT NULL"
+            f"SELECT {_COLUMNS}, u.embedding FROM units u"
+            " JOIN documents d ON d.id = u.document_id"
+            " WHERE u.embedding IS NOT NULL AND u.generation_id = ?"
+            "   AND (? IS NULL OR d.collection_id = ?)",
+            (active.id, collection_id, collection_id),
         ).fetchall()
 
     scored: list[tuple[float, sqlite3.Row]] = []
@@ -94,18 +131,4 @@ def search_dense(
             continue
         scored.append((float(np.dot(vector, query_vector)), row))
     scored.sort(key=lambda item: item[0], reverse=True)
-
-    return [
-        SearchHit(
-            unit_id=str(row["id"]),
-            document_id=str(row["document_id"]),
-            text=str(row["text"]),
-            breadcrumb=str(row["breadcrumb"]),
-            score=score,
-            char_start=int(row["char_start"]),
-            char_end=int(row["char_end"]),
-            page_start=row["page_start"],
-            page_end=row["page_end"],
-        )
-        for score, row in scored[:limit]
-    ]
+    return [_hit(row, score) for score, row in scored[:limit]]

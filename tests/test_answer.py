@@ -155,32 +155,27 @@ def _verifying_service(
     )
 
 
-def test_verification_records_supported_claims(database: Database) -> None:
-    llm = ScriptedLLM(
-        [
-            "Hybrid retrieval fuses signals [E1].",
-            '[{"claim_index": 0, "verdict": "supported", "confidence": 0.9,'
-            ' "rationale": "E1 states it"}]',
-        ]
+def _verdict(verdict: str, confidence: float = 0.9) -> str:
+    return (
+        f'[{{"claim_index": 0, "checks": [{{"evidence_id": "E1",'
+        f' "verdict": "{verdict}", "confidence": {confidence}}}]}}]'
     )
+
+
+def test_verification_records_supported_claims(database: Database) -> None:
+    llm = ScriptedLLM(["Hybrid retrieval fuses signals [E1].", _verdict("supported", 0.9)])
     result = _verifying_service(database, llm, VerificationMode.BASIC).answer(
         "What does hybrid retrieval do?"
     )
     assert result.verification is not None
     assert result.verification.supported == 1
-    assert result.verification.confidence.value == "high"
+    assert result.verification.support_tier.value == "high"
     assert result.status.value == "succeeded"
     assert "Note:" not in result.answer
 
 
 def test_strict_mode_abstains_on_unsupported_claims(database: Database) -> None:
-    llm = ScriptedLLM(
-        [
-            "An unverifiable claim [E1].",
-            '[{"claim_index": 0, "verdict": "unsupported", "confidence": 0.2,'
-            ' "rationale": "not in evidence"}]',
-        ]
-    )
+    llm = ScriptedLLM(["An unverifiable claim [E1].", _verdict("unsupported", 0.2)])
     result = _verifying_service(database, llm, VerificationMode.STRICT).answer(
         "What does hybrid retrieval do?"
     )
@@ -195,13 +190,7 @@ def test_strict_mode_abstains_on_unsupported_claims(database: Database) -> None:
 
 
 def test_basic_mode_annotates_low_support(database: Database) -> None:
-    llm = ScriptedLLM(
-        [
-            "An unverifiable claim [E1].",
-            '[{"claim_index": 0, "verdict": "unsupported", "confidence": 0.2,'
-            ' "rationale": "not in evidence"}]',
-        ]
-    )
+    llm = ScriptedLLM(["An unverifiable claim [E1].", _verdict("unsupported", 0.2)])
     result = _verifying_service(database, llm, VerificationMode.BASIC).answer(
         "What does hybrid retrieval do?"
     )
@@ -210,7 +199,7 @@ def test_basic_mode_annotates_low_support(database: Database) -> None:
         "Note: some claims could not be verified against the cited evidence."
     )
     assert result.verification is not None
-    assert result.verification.confidence.value == "low"
+    assert result.verification.support_tier.value == "low"
 
 
 def test_verifier_failure_marks_claims_unsupported(database: Database) -> None:
@@ -221,3 +210,10 @@ def test_verifier_failure_marks_claims_unsupported(database: Database) -> None:
     assert result.verification is not None
     assert result.verification.supported == 0
     assert result.status.value == "succeeded"
+
+
+def test_invalid_citation_is_flagged(database: Database) -> None:
+    llm = ScriptedLLM(["Hybrid retrieval fuses signals [E999]."])
+    result = _service(database, llm).answer("What does hybrid retrieval do?")
+    assert result.invalid_citations == ("E999",)
+    assert "citations refer to evidence that was not provided" in result.answer

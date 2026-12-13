@@ -92,6 +92,7 @@ def test_report_structure_and_metric_ranges(database: Database) -> None:
         assert 0.0 <= result.recall <= 1.0
         assert 0.0 <= result.ndcg <= 1.0
         assert 0.0 <= result.mrr <= 1.0
+        assert 0.0 <= result.diversity <= 1.0
         assert len(result.questions) == 2
     assert "| config |" in report.to_markdown()
     assert '"results"' in report.to_json()
@@ -117,3 +118,45 @@ def test_metrics_are_deterministic(database: Database) -> None:
         (r.recall, r.ndcg, r.mrr) for r in second.results
     ]
     assert first.dataset_hash == second.dataset_hash
+
+
+# Six near-identical paragraphs plus one distinct but still relevant passage:
+# plain top-k is all redundancy, so MMR must change the selection.
+REDUNDANT_DOCUMENT = (
+    "# Retrieval\n\n"
+    + "\n\n".join("Retrieval retrieval retrieval combines signals." for _ in range(6))
+    + "\n\n## Distinct\n\n"
+    "Retrieval is one input; verification checks evidence before answering.\n"
+)
+
+
+def test_mmr_changes_selection_and_increases_diversity(tmp_path: Path) -> None:
+    database = Database(tmp_path / "redundant" / "evidencelens.db")
+    database.initialize()
+    source = tmp_path / "redundant.md"
+    source.write_text(REDUNDANT_DOCUMENT, encoding="utf-8")
+    ingested = Ingestor(database).ingest_path(source)
+    Indexer(database, BagOfWordsEmbedder(VOCABULARY), target_tokens=16).index_document(
+        ingested.document_id
+    )
+
+    dataset = EvalDataset(
+        name="redundant",
+        questions=(
+            EvalQuestion(id="q1", question="retrieval evidence", expected_phrases=["retrieval"]),
+        ),
+    )
+    report = run_ablation(
+        database,
+        dataset,
+        BagOfWordsEmbedder(VOCABULARY),
+        configs=(
+            RetrievalConfig("rerank", mode="hybrid", rerank=True),
+            RetrievalConfig("rerank+mmr", mode="hybrid", rerank=True, mmr=True),
+        ),
+        reranker=KeywordReranker(),
+        k=3,
+    )
+    plain, with_mmr = report.results
+    assert plain.questions[0].retrieved != with_mmr.questions[0].retrieved
+    assert with_mmr.questions[0].diversity > plain.questions[0].diversity

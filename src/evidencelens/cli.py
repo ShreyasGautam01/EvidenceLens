@@ -24,11 +24,14 @@ from evidencelens.errors import EvidenceLensError, IngestionError
 from evidencelens.evaluate import DEFAULT_CONFIGS, load_dataset, run_ablation
 from evidencelens.generate.cache import CachingLLM
 from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
+from evidencelens.generate.profiles import get_profile
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
+from evidencelens.index.generations import active_generation
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
 from evidencelens.reason import HeuristicPlanner, LLMPlanner, QueryPlanner
 from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
+from evidencelens.store.collections import lookup_collection_id
 from evidencelens.store.database import Database
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
 from evidencelens.tracing import find_trace_ids, list_traces, load_trace
@@ -80,16 +83,31 @@ def _resolve_document_ids(database: Database, prefixes: list[str]) -> list[str]:
     return resolved
 
 
+def _collection_id(database: Database, name: str | None) -> str | None:
+    if name is None:
+        return None
+    with database.session() as conn:
+        resolved = lookup_collection_id(conn, name)
+    if resolved is None:
+        _fail(f"collection not found: {name}")
+    return resolved
+
+
 def _llm(settings: Settings) -> OpenAICompatibleLLM:
     if settings.llm_api_key is None and settings.llm_base_url is None:
         _fail(
             "no LLM configured; set EVIDENCELENS_LLM_API_KEY"
             " (or EVIDENCELENS_LLM_BASE_URL for a local server)"
         )
+    try:
+        profile = get_profile(settings.llm_profile)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
     return OpenAICompatibleLLM(
         model=settings.llm_model,
         base_url=settings.llm_base_url or "https://api.openai.com/v1",
         api_key=settings.llm_api_key,
+        profile=profile,
     )
 
 
@@ -285,36 +303,39 @@ def index(
     no_embeddings: Annotated[
         bool, typer.Option("--no-embeddings", help="Build only the lexical index.")
     ] = False,
+    rebuild: Annotated[
+        bool,
+        typer.Option("--rebuild", help="Rebuild the whole corpus in a new embedding generation."),
+    ] = False,
 ) -> None:
     """Chunk and index documents for retrieval."""
     settings = _settings(ctx)
     database = Database(settings.database_path)
     if not database.exists():
         _fail("database not initialised; run 'evidencelens db init'")
-
-    if document_ids:
-        ids = _resolve_document_ids(database, document_ids)
-    else:
-        with database.session() as conn:
-            ids = [
-                str(row["id"])
-                for row in conn.execute("SELECT id FROM documents ORDER BY ingested_at")
-            ]
-    if not ids:
-        console.print("no documents to index")
-        return
+    if rebuild and document_ids:
+        _fail("--rebuild indexes the whole corpus; omit document ids")
 
     embedder = None if no_embeddings else FastEmbedEmbedder(settings.embedding_model)
     indexer = Indexer(database, embedder, target_tokens=settings.chunk_target_tokens)
     try:
-        for document_id in ids:
-            result = indexer.index_document(document_id)
-            console.print(
-                f"indexed {document_id}: {result.units} units"
-                f" ({result.embedded} embedded, {result.reused} reused)"
-            )
+        if document_ids:
+            ids = _resolve_document_ids(database, document_ids)
+            results = [indexer.index_document(document_id) for document_id in ids]
+        else:
+            results = indexer.index_all(rebuild=rebuild)
     except EvidenceLensError as exc:
         _fail(str(exc))
+
+    if not results:
+        console.print("no documents to index")
+        return
+    for result in results:
+        generation = f" generation={result.generation_id[:12]}" if result.generation_id else ""
+        console.print(
+            f"indexed {result.document_id}: {result.units} units"
+            f" ({result.embedded} embedded, {result.reused} reused){generation}"
+        )
 
 
 @app.command()
@@ -323,6 +344,9 @@ def search(
     query: Annotated[str, typer.Argument(help="Search query.")],
     mode: Annotated[str, typer.Option("--mode", help="lexical or dense.")] = "lexical",
     limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 5,
+    collection: Annotated[
+        str | None, typer.Option("--collection", "-c", help="Restrict to a collection.")
+    ] = None,
 ) -> None:
     """Search indexed units (a low-level view of the retrieval layer)."""
     settings = _settings(ctx)
@@ -330,11 +354,18 @@ def search(
     if not database.exists():
         _fail("database not initialised; run 'evidencelens db init'")
 
+    collection_id = _collection_id(database, collection)
     try:
         if mode == "lexical":
-            hits = search_lexical(database, query, limit)
+            hits = search_lexical(database, query, limit, collection_id=collection_id)
         elif mode == "dense":
-            hits = search_dense(database, FastEmbedEmbedder(settings.embedding_model), query, limit)
+            hits = search_dense(
+                database,
+                FastEmbedEmbedder(settings.embedding_model),
+                query,
+                limit,
+                collection_id=collection_id,
+            )
         else:
             _fail("mode must be 'lexical' or 'dense'")
     except EvidenceLensError as exc:
@@ -389,6 +420,9 @@ def ask(
     use_cache: Annotated[
         bool, typer.Option("--cache", help="Cache LLM responses in the local database.")
     ] = False,
+    collection: Annotated[
+        str | None, typer.Option("--collection", "-c", help="Restrict to a collection.")
+    ] = None,
 ) -> None:
     """Answer a question with citations and a recorded trace."""
     settings = _settings(ctx)
@@ -396,6 +430,7 @@ def ask(
     if not database.exists():
         _fail("database not initialised; run 'evidencelens db init'")
 
+    collection_id = _collection_id(database, collection)
     try:
         verification = VerificationMode(verification_mode)
     except ValueError:
@@ -428,7 +463,7 @@ def ask(
         context_budget_tokens=context_budget,
     )
     try:
-        result = service.answer(question, top_k=top_k)
+        result = service.answer(question, top_k=top_k, collection_id=collection_id)
     except EvidenceLensError as exc:
         _fail(str(exc))
 
@@ -450,9 +485,15 @@ def ask(
     if result.verification is not None:
         report = result.verification
         console.print(
-            f"[dim]confidence: {report.confidence.value}"
+            f"[dim]support tier: {report.support_tier.value}"
             f"  support: {report.supported}/{len(report.assessments)}"
-            f"  contradictions: {len(report.conflicts)}[/dim]"
+            f"  contradictions: {len(report.conflicts)}"
+            f"  attribution errors: {len(report.attribution_errors)}[/dim]"
+        )
+    if result.invalid_citations:
+        console.print(
+            f"[yellow]warning:[/yellow] citations not in evidence:"
+            f" {', '.join(result.invalid_citations)}"
         )
     console.print(f"[dim]trace: {result.trace_id}[/dim]")
 
@@ -720,6 +761,15 @@ def db_status(ctx: typer.Context) -> None:
         _fail(str(exc))
     console.print(f"database: {database.path}")
     console.print(f"schema:   v{schema_version} (latest v{LATEST_SCHEMA_VERSION})")
+    with database.session() as conn:
+        generation = active_generation(conn)
+    if generation is not None:
+        dimension = generation.dimension if generation.dimension is not None else "unknown"
+        console.print(
+            f"generation: {generation.id} ({generation.embedding_model}, dim={dimension})"
+        )
+    else:
+        console.print("generation: none (run 'evidencelens index')")
 
 
 def main() -> None:

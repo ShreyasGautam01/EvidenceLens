@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from evidencelens.errors import MigrationError
+from evidencelens.utils.hashing import content_hash
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,11 @@ class Migration:
     version: int
     description: str
     sql: str
+
+    @property
+    def checksum(self) -> str:
+        """Content hash used to detect edits to applied migrations."""
+        return content_hash(self.sql)
 
 
 _V1_SQL = """
@@ -141,10 +147,43 @@ CREATE TABLE llm_cache (
 );
 """
 
+_V4_SQL = """
+-- One row per embedding configuration. Units belong to exactly one
+-- generation; only the active generation is queried.
+CREATE TABLE index_generations (
+    id              TEXT PRIMARY KEY,
+    config_hash     TEXT NOT NULL UNIQUE,
+    embedding_model TEXT NOT NULL,
+    model_revision  TEXT,
+    dimension       INTEGER,
+    normalization   TEXT NOT NULL DEFAULT 'l2',
+    created_at      TEXT NOT NULL,
+    is_active       INTEGER NOT NULL DEFAULT 0
+);
+
+ALTER TABLE units ADD COLUMN generation_id TEXT REFERENCES index_generations(id);
+
+CREATE INDEX idx_units_generation ON units(generation_id);
+
+-- Rows that predate generation tracking are grouped into one legacy
+-- generation. Its config hash cannot be recomputed, so the first run must
+-- rebuild before dense retrieval is trusted.
+INSERT INTO index_generations
+    (id, config_hash, embedding_model, normalization, created_at, is_active)
+SELECT 'gen_legacy', 'legacy', COALESCE(MAX(embedding_model), 'unknown'), 'l2',
+       '1970-01-01T00:00:00+00:00', 1
+FROM units
+WHERE embedding IS NOT NULL
+HAVING COUNT(*) > 0;
+
+UPDATE units SET generation_id = 'gen_legacy' WHERE embedding IS NOT NULL;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
     Migration(3, "cache LLM responses", _V3_SQL),
+    Migration(4, "embedding index generations", _V4_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0
@@ -161,6 +200,10 @@ _validate_registry()
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -180,28 +223,74 @@ def current_version(conn: sqlite3.Connection) -> int:
     return int(row["version"]) if row is not None else 0
 
 
-def apply_migrations(conn: sqlite3.Connection) -> int:
-    """Apply all pending migrations and return the resulting schema version."""
+def _ensure_migrations_table(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
         " version INTEGER PRIMARY KEY,"
         " description TEXT NOT NULL,"
+        " checksum TEXT,"
         " applied_at TEXT NOT NULL)"
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(schema_migrations)")}
+    if "checksum" not in columns:
+        # Upgrade databases created before checksums existed.
+        conn.execute("ALTER TABLE schema_migrations ADD COLUMN checksum TEXT")
+
+
+def _verify_applied(conn: sqlite3.Connection, migrations: tuple[Migration, ...]) -> None:
+    registry = {migration.version: migration for migration in migrations}
+    rows = conn.execute(
+        "SELECT version, checksum FROM schema_migrations ORDER BY version"
+    ).fetchall()
+    for row in rows:
+        version = int(row["version"])
+        migration = registry.get(version)
+        if migration is None:
+            raise MigrationError(
+                f"database contains migration {version}, which this build does not know"
+            )
+        stored = row["checksum"]
+        if stored is None:
+            # Backfill for databases migrated before checksums were recorded.
+            conn.execute(
+                "UPDATE schema_migrations SET checksum = ? WHERE version = ?",
+                (migration.checksum, version),
+            )
+        elif str(stored) != migration.checksum:
+            raise MigrationError(f"migration {version} was modified after it was applied")
+
+
+def apply_migrations(
+    conn: sqlite3.Connection, migrations: tuple[Migration, ...] = MIGRATIONS
+) -> int:
+    """Apply pending migrations atomically and return the schema version.
+
+    Each migration and its version record run inside one explicit
+    transaction, so a failure cannot leave a half-applied schema. Applied
+    migrations are checksummed and verified on every run.
+    """
+    _ensure_migrations_table(conn)
+    _verify_applied(conn, migrations)
     applied = current_version(conn)
-    for migration in MIGRATIONS:
+
+    for migration in migrations:
         if migration.version <= applied:
             continue
+        script = (
+            "BEGIN IMMEDIATE;\n"
+            f"{migration.sql}\n"
+            "INSERT INTO schema_migrations (version, description, checksum, applied_at)"
+            f" VALUES ({migration.version}, {_sql_literal(migration.description)},"
+            f" {_sql_literal(migration.checksum)}, {_sql_literal(_utc_now_iso())});\n"
+            "COMMIT;"
+        )
         try:
-            conn.executescript(migration.sql)
-            conn.execute(
-                "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)",
-                (migration.version, migration.description, _utc_now_iso()),
-            )
-            conn.commit()
+            conn.executescript(script)
         except sqlite3.Error as exc:
-            conn.rollback()
+            if conn.in_transaction:
+                conn.rollback()
             raise MigrationError(
                 f"migration {migration.version} ({migration.description}) failed: {exc}"
             ) from exc
+
     return current_version(conn)

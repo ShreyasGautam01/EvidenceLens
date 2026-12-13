@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     # Generation provider. Secrets are wrapped so they never appear in
     # logs or reprs.
     llm_provider: str = "openai"
+    llm_profile: str = "openai"
     llm_model: str = "gpt-4o-mini"
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None

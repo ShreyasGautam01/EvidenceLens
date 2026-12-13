@@ -1,12 +1,13 @@
-"""Verification policy: support ratio, confidence and abstention.
+"""Verification policy: support ratio, support tier and abstention.
 
 Modes:
 
-- ``off``    - no verification call; the answer is returned as generated.
-- ``basic``  - verify and annotate; unverified answers are returned with a
-               warning and low confidence.
-- ``strict`` - verify and abstain when the support ratio is too low or any
-               claim is contradicted.
+- ``off``    - no verification call; the answer is returned as generated
+               (a deterministic citation-id check still runs).
+- ``basic``  - verify and annotate; low-support answers are returned with a
+               warning and a low support tier.
+- ``strict`` - verify and abstain when the support ratio is too low, a claim
+               is contradicted, or a claim is attributable to the wrong source.
 """
 
 from __future__ import annotations
@@ -26,8 +27,12 @@ class VerificationMode(StrEnum):
     STRICT = "strict"
 
 
-class Confidence(StrEnum):
-    """Ordinal confidence derived from evidence support, not model self-report."""
+class SupportTier(StrEnum):
+    """Ordinal evidence-support tier.
+
+    This is deliberately not called confidence: it is a bucketed summary of
+    measured claim support, not a calibrated probability.
+    """
 
     HIGH = "high"
     MEDIUM = "medium"
@@ -36,11 +41,11 @@ class Confidence(StrEnum):
 
 @dataclass(frozen=True)
 class VerificationPolicy:
-    """Thresholds for confidence and abstention."""
+    """Thresholds for the support tier and abstention."""
 
     mode: VerificationMode = VerificationMode.BASIC
     min_support_ratio: float = 0.6
-    high_confidence_ratio: float = 0.8
+    high_support_ratio: float = 0.8
 
 
 @dataclass(frozen=True)
@@ -49,8 +54,9 @@ class VerificationReport:
 
     assessments: tuple[ClaimAssessment, ...]
     support_ratio: float
-    confidence: Confidence
+    support_tier: SupportTier
     conflicts: tuple[str, ...]
+    attribution_errors: tuple[str, ...]
     abstain: bool
 
     @property
@@ -76,21 +82,23 @@ def build_report(
     conflicts = tuple(
         item.claim.text for item in assessments if item.verdict is Verdict.CONTRADICTED
     )
+    attribution_errors = tuple(item.claim.text for item in assessments if item.attribution_error)
 
-    if ratio >= policy.high_confidence_ratio and not conflicts:
-        confidence = Confidence.HIGH
+    if ratio >= policy.high_support_ratio and not conflicts:
+        support_tier = SupportTier.HIGH
     elif ratio >= policy.min_support_ratio:
-        confidence = Confidence.MEDIUM
+        support_tier = SupportTier.MEDIUM
     else:
-        confidence = Confidence.LOW
+        support_tier = SupportTier.LOW
 
     abstain = policy.mode is VerificationMode.STRICT and (
-        ratio < policy.min_support_ratio or bool(conflicts)
+        ratio < policy.min_support_ratio or bool(conflicts) or bool(attribution_errors)
     )
     return VerificationReport(
         assessments=tuple(assessments),
         support_ratio=ratio,
-        confidence=confidence,
+        support_tier=support_tier,
         conflicts=conflicts,
+        attribution_errors=attribution_errors,
         abstain=abstain,
     )

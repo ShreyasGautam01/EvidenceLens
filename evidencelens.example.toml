@@ -13,6 +13,7 @@ retrieval_candidates = 50
 
 # Generation provider (any OpenAI-compatible endpoint).
 llm_provider = "openai"
+llm_profile = "openai"
 llm_model = "gpt-4o-mini"
 # llm_base_url = "http://localhost:11434/v1"
 # llm_api_key = "set-me-via-env-not-here"

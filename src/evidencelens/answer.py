@@ -29,6 +29,7 @@ ABSTENTION_MESSAGE = (
     "I could not find enough evidence in the indexed documents to answer this question."
 )
 UNVERIFIED_NOTE = "\n\nNote: some claims could not be verified against the cited evidence."
+INVALID_CITATION_NOTE = "\n\nNote: some citations refer to evidence that was not provided."
 
 _DIVERSITY_TYPES = (QueryType.COMPARATIVE, QueryType.AGGREGATIVE)
 
@@ -43,6 +44,7 @@ class AnswerResult:
     evidence: tuple[Evidence, ...]
     citations: tuple[str, ...]
     verification: VerificationReport | None = None
+    invalid_citations: tuple[str, ...] = ()
 
 
 class AnswerService:
@@ -73,7 +75,9 @@ class AnswerService:
         self._context_budget = context_budget_tokens
         self._candidate_k = candidate_k
 
-    def answer(self, question: str, *, top_k: int = 8) -> AnswerResult:
+    def answer(
+        self, question: str, *, top_k: int = 8, collection_id: str | None = None
+    ) -> AnswerResult:
         """Answer one question, persisting an inspectable trace."""
         recorder = TraceRecorder(self._database, question)
         try:
@@ -85,7 +89,12 @@ class AnswerService:
 
             with recorder.stage("retrieval") as data:
                 groups = [
-                    self._retriever.retrieve(sub_query, candidate_k=self._candidate_k, limit=top_k)
+                    self._retriever.retrieve(
+                        sub_query,
+                        candidate_k=self._candidate_k,
+                        limit=top_k,
+                        collection_id=collection_id,
+                    )
                     for sub_query in plan.sub_queries
                 ]
                 merged = merge_units(groups)
@@ -98,6 +107,7 @@ class AnswerService:
                 ]
                 data["merged"] = len(merged)
                 data["mmr"] = diverse
+                data["collection_id"] = collection_id
                 data["top"] = [
                     {
                         "unit_id": unit.unit_id,
@@ -135,12 +145,15 @@ class AnswerService:
                 data["unknown"] = unknown
 
             status = TraceStatus.SUCCEEDED
-            final_answer = answer
+            notes: list[str] = []
             report: VerificationReport | None = None
 
             if self._verification is not VerificationMode.OFF:
                 with recorder.stage("verification") as data:
-                    verifier = self._verifier or LLMClaimVerifier(self._llm)
+                    verifier = self._verifier or LLMClaimVerifier(
+                        self._llm,
+                        check_conflicts=self._verification is VerificationMode.STRICT,
+                    )
                     claims = split_claims(answer)
                     assessments = verifier.verify(claims, {item.id: item for item in evidence})
                     report = build_report(assessments, self._policy)
@@ -149,24 +162,39 @@ class AnswerService:
                     data["contradicted"] = report.contradicted
                     data["unsupported"] = report.unsupported
                     data["support_ratio"] = round(report.support_ratio, 4)
-                    data["confidence"] = report.confidence.value
+                    data["support_tier"] = report.support_tier.value
                     data["conflicts"] = list(report.conflicts)
+                    data["attribution_errors"] = list(report.attribution_errors)
                     data["abstain"] = report.abstain
                     data["verdicts"] = [
                         {
                             "claim": item.claim.text[:160],
                             "verdict": item.verdict.value,
                             "confidence": round(item.confidence, 3),
+                            "cited": list(item.claim.citations),
+                            "invalid_citations": list(item.invalid_citations),
+                            "independent_support": list(item.independent_support),
                         }
                         for item in assessments
                     ]
                     if report.abstain:
                         status = TraceStatus.ABSTAINED
-                        final_answer = ABSTENTION_MESSAGE
                     elif self._verification is VerificationMode.BASIC and (
-                        report.support_ratio < self._policy.min_support_ratio or report.conflicts
+                        report.support_ratio < self._policy.min_support_ratio
+                        or report.conflicts
+                        or report.attribution_errors
                     ):
-                        final_answer = answer + UNVERIFIED_NOTE
+                        notes.append(UNVERIFIED_NOTE)
+
+            if unknown:
+                if self._verification is VerificationMode.STRICT:
+                    status = TraceStatus.ABSTAINED
+                else:
+                    notes.append(INVALID_CITATION_NOTE)
+
+            final_answer = (
+                ABSTENTION_MESSAGE if status is TraceStatus.ABSTAINED else answer + "".join(notes)
+            )
         except Exception:
             recorder.finish(answer=None, status=TraceStatus.FAILED)
             raise
@@ -179,4 +207,5 @@ class AnswerService:
             evidence=tuple(evidence),
             citations=tuple(citations),
             verification=report,
+            invalid_citations=tuple(unknown),
         )

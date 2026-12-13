@@ -1,21 +1,30 @@
 """Indexing service: chunk documents, embed units and persist them.
 
-Indexing is idempotent. Unit ids are content-addressed, so re-indexing an
-unchanged document reuses existing embeddings instead of recomputing them,
-and a changed document replaces its units atomically.
+Indexing is idempotent and generation-scoped. Unit ids are namespaced by
+embedding generation, so a rebuild into a new generation never overwrites
+or mixes with the active one; activation happens only after the rebuild
+succeeds.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from evidencelens.errors import IndexingError
 from evidencelens.index.chunker import Chunk, chunk_document
 from evidencelens.index.embedding import Embedder
+from evidencelens.index.generations import (
+    activate_generation,
+    active_generation,
+    ensure_generation,
+    get_generation,
+    record_dimension,
+)
 from evidencelens.models.document import Section, utc_now
 from evidencelens.store.database import Database
+from evidencelens.utils.hashing import stable_id
 
 
 @dataclass(frozen=True)
@@ -23,6 +32,7 @@ class IndexResult:
     """Outcome of indexing one document."""
 
     document_id: str
+    generation_id: str | None
     units: int
     embedded: int
     reused: int
@@ -48,13 +58,25 @@ class Indexer:
         self._embedder = embedder
         self._target_tokens = target_tokens
 
-    def index_document(self, document_id: str) -> IndexResult:
+    def index_document(self, document_id: str, *, generation_id: str | None = None) -> IndexResult:
+        """Index one document into a generation (the active one by default)."""
         with self._database.session() as conn:
             document = conn.execute(
                 "SELECT id, content FROM documents WHERE id = ?", (document_id,)
             ).fetchone()
             if document is None:
                 raise IndexingError(f"document not found: {document_id}")
+
+            if generation_id is None:
+                if self._embedder is None:
+                    active = active_generation(conn)
+                    generation_id = active.id if active is not None else None
+                else:
+                    generation, _ = ensure_generation(conn, self._embedder.config, rebuild=False)
+                    generation_id = generation.id
+            elif get_generation(conn, generation_id) is None:
+                raise IndexingError(f"unknown index generation: {generation_id}")
+
             sections = tuple(
                 Section(
                     id=row["id"],
@@ -82,14 +104,22 @@ class Indexer:
                 target_tokens=self._target_tokens,
             )
 
+            # Namespace unit ids by generation so two generations can
+            # coexist during a rebuild.
+            generation_key = generation_id or "none"
+            chunks = tuple(
+                replace(chunk, id=stable_id("unit", generation_key, chunk.id)) for chunk in chunks
+            )
+
             existing = {
                 str(row["id"]): (
                     row["embedding"],
                     str(row["embedding_model"]) if row["embedding_model"] else None,
                 )
                 for row in conn.execute(
-                    "SELECT id, embedding, embedding_model FROM units WHERE document_id = ?",
-                    (document_id,),
+                    "SELECT id, embedding, embedding_model FROM units"
+                    " WHERE document_id = ? AND generation_id IS ?",
+                    (document_id, generation_id),
                 )
             }
             current_model = self._embedder.model_name if self._embedder is not None else None
@@ -114,7 +144,10 @@ class Indexer:
                     chunk.id: vector for chunk, vector in zip(pending, vectors, strict=True)
                 }
 
-            conn.execute("DELETE FROM units WHERE document_id = ?", (document_id,))
+            conn.execute(
+                "DELETE FROM units WHERE document_id = ? AND generation_id IS ?",
+                (document_id, generation_id),
+            )
             now = utc_now().isoformat()
             reused = 0
             for chunk in chunks:
@@ -131,8 +164,8 @@ class Indexer:
                     "INSERT INTO units"
                     " (id, document_id, section_id, ordinal, kind, text, breadcrumb,"
                     "  char_start, char_end, page_start, page_end, token_count,"
-                    "  embedding, embedding_model, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "  embedding, embedding_model, created_at, generation_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         chunk.id,
                         chunk.document_id,
@@ -149,21 +182,43 @@ class Indexer:
                         blob,
                         model,
                         now,
+                        generation_id,
                     ),
                 )
 
+            if vectors and generation_id is not None:
+                record_dimension(conn, generation_id, len(vectors[0]))
+
         return IndexResult(
             document_id=document_id,
+            generation_id=generation_id,
             units=len(chunks),
             embedded=len(pending) if self._embedder is not None else 0,
             reused=reused,
         )
 
-    def index_all(self) -> list[IndexResult]:
-        """Index every ingested document."""
+    def index_all(self, *, rebuild: bool = False) -> list[IndexResult]:
+        """Index every document, optionally rebuilding into a new generation."""
         with self._database.session() as conn:
             document_ids = [
                 str(row["id"])
                 for row in conn.execute("SELECT id FROM documents ORDER BY ingested_at")
             ]
-        return [self.index_document(document_id) for document_id in document_ids]
+            if self._embedder is None:
+                active = active_generation(conn)
+                target_id = active.id if active is not None else None
+            else:
+                target, _ = ensure_generation(conn, self._embedder.config, rebuild=rebuild)
+                target_id = target.id
+
+        results = [
+            self.index_document(document_id, generation_id=target_id)
+            for document_id in document_ids
+        ]
+
+        # Activate only after every document succeeded; prune superseded
+        # units so FTS statistics are not polluted by dead generations.
+        if target_id is not None:
+            with self._database.session() as conn:
+                activate_generation(conn, target_id)
+        return results

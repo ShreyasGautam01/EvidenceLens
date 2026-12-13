@@ -48,6 +48,7 @@ class SearchRequest(BaseModel):
     query: str = Field(min_length=1)
     mode: Literal["lexical", "dense"] = "lexical"
     limit: int = Field(default=5, ge=1, le=50)
+    collection: str | None = None
 
 
 class SearchHitModel(BaseModel):
@@ -67,6 +68,7 @@ class AskRequest(BaseModel):
     top_k: int = Field(default=8, ge=1, le=20)
     planner: Literal["heuristic", "llm"] = "heuristic"
     verification: Literal["off", "basic", "strict"] = "basic"
+    collection: str | None = None
 
 
 class EvidenceModel(BaseModel):
@@ -86,7 +88,7 @@ class AskResponse(BaseModel):
     citations: list[str]
     evidence: list[EvidenceModel]
     support_ratio: float | None = None
-    confidence: str | None = None
+    support_tier: str | None = None
 
 
 class TraceSummaryModel(BaseModel):

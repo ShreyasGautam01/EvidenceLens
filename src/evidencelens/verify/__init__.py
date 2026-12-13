@@ -2,7 +2,7 @@
 
 from evidencelens.verify.claims import Claim, split_claims
 from evidencelens.verify.policy import (
-    Confidence,
+    SupportTier,
     VerificationMode,
     VerificationPolicy,
     VerificationReport,
@@ -11,6 +11,7 @@ from evidencelens.verify.policy import (
 from evidencelens.verify.support import (
     ClaimAssessment,
     ClaimVerifier,
+    EvidenceCheck,
     LLMClaimVerifier,
     Verdict,
 )
@@ -19,8 +20,9 @@ __all__ = [
     "Claim",
     "ClaimAssessment",
     "ClaimVerifier",
-    "Confidence",
+    "EvidenceCheck",
     "LLMClaimVerifier",
+    "SupportTier",
     "Verdict",
     "VerificationMode",
     "VerificationPolicy",

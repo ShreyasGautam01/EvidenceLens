@@ -34,6 +34,7 @@ from evidencelens.index.embedding import Embedder
 from evidencelens.reason import HeuristicPlanner, LLMPlanner
 from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.retrieve.rerank import Reranker
+from evidencelens.store.collections import lookup_collection_id
 from evidencelens.store.database import Database
 from evidencelens.tracing import find_trace_ids, list_traces, load_trace
 from evidencelens.verify import VerificationMode
@@ -49,6 +50,16 @@ def _default_llm(settings: Settings) -> LLM | None:
         base_url=settings.llm_base_url or "https://api.openai.com/v1",
         api_key=settings.llm_api_key,
     )
+
+
+def _resolve_collection(database: Database, name: str | None) -> str | None:
+    if name is None:
+        return None
+    with database.session() as conn:
+        resolved = lookup_collection_id(conn, name)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail=f"collection not found: {name}")
+    return resolved
 
 
 def create_app(
@@ -150,10 +161,17 @@ def create_app(
     @app.post("/api/search", response_model=list[SearchHitModel])
     def search_units(request: Request, payload: SearchRequest) -> list[SearchHitModel]:
         db = require_database(request)
+        collection_id = _resolve_collection(db, payload.collection)
         if payload.mode == "dense":
-            hits = search_dense(db, request.app.state.embedder, payload.query, payload.limit)
+            hits = search_dense(
+                db,
+                request.app.state.embedder,
+                payload.query,
+                payload.limit,
+                collection_id=collection_id,
+            )
         else:
-            hits = search_lexical(db, payload.query, payload.limit)
+            hits = search_lexical(db, payload.query, payload.limit, collection_id=collection_id)
         return [
             SearchHitModel(
                 unit_id=hit.unit_id,
@@ -190,7 +208,11 @@ def create_app(
             verification=VerificationMode(payload.verification),
         )
         try:
-            result = service.answer(payload.question, top_k=payload.top_k)
+            result = service.answer(
+                payload.question,
+                top_k=payload.top_k,
+                collection_id=_resolve_collection(db, payload.collection),
+            )
         except EvidenceLensError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -213,7 +235,7 @@ def create_app(
                 for item in result.evidence
             ],
             support_ratio=verification.support_ratio if verification else None,
-            confidence=verification.confidence.value if verification else None,
+            support_tier=verification.support_tier.value if verification else None,
         )
 
     @app.get("/api/traces", response_model=list[TraceSummaryModel])

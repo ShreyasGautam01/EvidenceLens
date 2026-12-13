@@ -12,6 +12,8 @@ from collections.abc import Sequence
 import numpy as np
 
 from evidencelens.generate.llm import Message
+from evidencelens.generate.profiles import ReasoningEffort
+from evidencelens.index.embedding import EmbeddingConfig
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -26,6 +28,10 @@ class BagOfWordsEmbedder:
     @property
     def model_name(self) -> str:
         return "test/bag-of-words"
+
+    @property
+    def config(self) -> EmbeddingConfig:
+        return EmbeddingConfig(model=self.model_name)
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
@@ -57,8 +63,9 @@ class ScriptedLLM:
         self,
         messages: Sequence[Message],
         *,
-        temperature: float = 0.0,
-        max_tokens: int = 1024,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> str:
         self.calls.append(list(messages))
         if not self._responses:

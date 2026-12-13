@@ -16,7 +16,7 @@ from evidencelens.evaluate.dataset import EvalDataset, EvalQuestion, dataset_has
 from evidencelens.evaluate.metrics import mean, ndcg_from_gains, reciprocal_rank
 from evidencelens.index.embedding import Embedder
 from evidencelens.index.search import search_dense, search_lexical
-from evidencelens.retrieve.mmr import mmr_select
+from evidencelens.retrieve.mmr import jaccard_similarity, mmr_select
 from evidencelens.retrieve.rerank import Reranker
 from evidencelens.retrieve.retriever import HybridRetriever
 from evidencelens.store.database import Database
@@ -30,6 +30,7 @@ class RetrievalConfig:
     mode: str = "hybrid"
     rerank: bool = False
     mmr: bool = False
+    mmr_lambda: float = 0.5
 
 
 DEFAULT_CONFIGS: tuple[RetrievalConfig, ...] = (
@@ -58,6 +59,8 @@ class QuestionScore:
     recall: float
     ndcg: float
     reciprocal_rank: float
+    diversity: float
+    retrieved: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ class ConfigResult:
     recall: float
     ndcg: float
     mrr: float
+    diversity: float
     questions: tuple[QuestionScore, ...]
 
 
@@ -146,6 +150,19 @@ def _is_relevant(question: EvalQuestion, hit: RankedHit) -> bool:
     return any(phrase.lower() in lowered for phrase in question.expected_phrases)
 
 
+def _diversity(hits: Sequence[RankedHit]) -> float:
+    """1 - mean pairwise Jaccard similarity (1.0 when there is nothing to compare)."""
+    if len(hits) < 2:
+        return 1.0
+    total = 0.0
+    pairs = 0
+    for left in range(len(hits)):
+        for right in range(left + 1, len(hits)):
+            total += jaccard_similarity(hits[left].text, hits[right].text)
+            pairs += 1
+    return 1.0 - total / pairs
+
+
 def _retrieve(
     database: Database,
     embedder: Embedder,
@@ -168,10 +185,12 @@ def _retrieve(
         ]
     if config.mode == "hybrid":
         retriever = HybridRetriever(database, embedder, reranker if config.rerank else None)
-        units = retriever.retrieve(question, candidate_k=candidate_k, limit=k)
+        # Retrieve the full pool first: MMR can only diversify a candidate
+        # set larger than the final result.
+        pool = retriever.retrieve(question, candidate_k=candidate_k, limit=candidate_k)
         if config.mmr:
-            units = mmr_select(units, limit=k)
-        return [RankedHit(unit.unit_id, unit.document_id, unit.text) for unit in units]
+            pool = mmr_select(pool, limit=k, lambda_=config.mmr_lambda)
+        return [RankedHit(unit.unit_id, unit.document_id, unit.text) for unit in pool[:k]]
     raise ValueError(f"unknown retrieval mode: {config.mode}")
 
 
@@ -194,6 +213,7 @@ def run_ablation(
         recalls: list[float] = []
         ndcgs: list[float] = []
         rrs: list[float] = []
+        diversities: list[float] = []
         question_scores: list[QuestionScore] = []
 
         for question in dataset.questions:
@@ -226,11 +246,22 @@ def run_ablation(
             relevant_ids = {hit.unit_id for hit in hits if _is_relevant(question, hit)}
             ids = [hit.unit_id for hit in hits]
             rr = reciprocal_rank(relevant_ids, ids)
+            diversity = _diversity(hits[:k])
 
             recalls.append(recall)
             ndcgs.append(ndcg)
             rrs.append(rr)
-            question_scores.append(QuestionScore(question.id, recall, ndcg, rr))
+            diversities.append(diversity)
+            question_scores.append(
+                QuestionScore(
+                    question_id=question.id,
+                    recall=recall,
+                    ndcg=ndcg,
+                    reciprocal_rank=rr,
+                    diversity=diversity,
+                    retrieved=tuple(ids),
+                )
+            )
 
         results.append(
             ConfigResult(
@@ -238,6 +269,7 @@ def run_ablation(
                 recall=mean(recalls),
                 ndcg=mean(ndcgs),
                 mrr=mean(rrs),
+                diversity=mean(diversities),
                 questions=tuple(question_scores),
             )
         )
