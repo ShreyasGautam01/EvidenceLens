@@ -83,6 +83,16 @@ if ablations show improvement.
 - Vector index implementations.
 - Evaluation datasets and metric suites.
 
+## Interfaces
+
+- **CLI** (`evidencelens`): ingest, index, search, ask, trace inspection, evaluation.
+- **HTTP API** (`evidencelens serve`): FastAPI with injectable dependencies. Endpoints
+  cover health, documents, search, ask, and traces. The single-page trace inspector is
+  served from the package, has no build step, and makes no external requests.
+
+Answers are always accompanied by a trace id, so anything shown in a UI can be
+reconstructed and audited from the stored trace.
+
 ## Evaluation
 
 The evaluation lab (`evidencelens/evaluate`) compares retrieval configurations on a

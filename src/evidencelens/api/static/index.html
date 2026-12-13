@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EvidenceLens</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --border: #2a2f3a;
+      --text: #e6e8ee;
+      --muted: #8b93a7;
+      --accent: #5ea1ff;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    header {
+      display: flex; align-items: baseline; gap: 16px; padding: 18px 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 { font-size: 20px; margin: 0; letter-spacing: .4px; }
+    header .muted { color: var(--muted); font-size: 13px; }
+    main {
+      display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
+      gap: 20px; padding: 22px 28px 48px; max-width: 1500px; margin: 0 auto;
+    }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    section {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 18px;
+    }
+    h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); margin: 0 0 14px; }
+    textarea, input, select, button {
+      font: inherit; color: var(--text); background: #10131a;
+      border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px;
+    }
+    textarea { width: 100%; resize: vertical; }
+    button { cursor: pointer; background: #1d2532; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #1f3a63; border-color: #2f5b96; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 10px; }
+    .controls label { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+    .controls input[type=number] { width: 70px; }
+    .hidden { display: none !important; }
+    .panel {
+      margin-top: 16px; padding: 14px; border: 1px solid var(--border);
+      border-radius: 8px; background: #10131a; white-space: pre-wrap;
+    }
+    .answer { font-size: 15px; }
+    .meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); margin-right: 6px; }
+    .pill.ok { color: var(--ok); border-color: #24543a; }
+    .pill.warn { color: var(--warn); border-color: #5b4a16; }
+    .pill.bad { color: var(--bad); border-color: #5c2626; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li.item {
+      padding: 9px 10px; border: 1px solid var(--border); border-radius: 7px;
+      margin-bottom: 8px; cursor: pointer; background: #10131a;
+    }
+    li.item:hover { border-color: var(--accent); }
+    li.item .title { font-weight: 600; }
+    li.item .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .evidence-item { border-top: 1px solid var(--border); padding: 10px 0; }
+    .evidence-item:first-child { border-top: none; }
+    .evidence-item .tag { color: var(--accent); font-family: ui-monospace, Consolas, monospace; }
+    pre { overflow: auto; background: #0b0e13; border: 1px solid var(--border); border-radius: 7px; padding: 10px; font-size: 12px; }
+    details { margin-bottom: 8px; }
+    summary { cursor: pointer; color: var(--text); }
+    .error { color: var(--bad); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>EvidenceLens</h1>
+    <span class="muted" id="health">checking…</span>
+  </header>
+  <main>
+    <div style="display:flex; flex-direction:column; gap:20px; min-width:0;">
+      <section>
+        <h2>Ask the corpus</h2>
+        <textarea id="question" rows="3" placeholder="e.g. How does hybrid retrieval avoid score calibration?"></textarea>
+        <div class="controls">
+          <label>top-k <input id="topk" type="number" value="8" min="1" max="20"></label>
+          <label>planner
+            <select id="planner"><option value="heuristic">heuristic</option><option value="llm">llm</option></select>
+          </label>
+          <label>verification
+            <select id="verification"><option value="basic">basic</option><option value="strict">strict</option><option value="off">off</option></select>
+          </label>
+          <button id="ask" class="primary">Ask</button>
+        </div>
+        <div id="ask-error" class="error"></div>
+        <div id="answer" class="panel hidden"></div>
+        <div id="evidence"></div>
+      </section>
+
+      <section>
+        <h2>Recent traces</h2>
+        <ul id="trace-list"></ul>
+        <div id="trace-detail" class="panel hidden"></div>
+      </section>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:20px; min-width:0;">
+      <section>
+        <h2>Documents</h2>
+        <ul id="document-list"></ul>
+      </section>
+      <section>
+        <h2>How it works</h2>
+        <p style="color:var(--muted); font-size:13px; margin:0;">
+          Every answer is assembled from retrieved evidence and recorded as a trace:
+          the query plan, candidates and ranks, selected evidence, the generated
+          answer and claim verification. Open a trace to see exactly what happened.
+        </p>
+      </section>
+    </div>
+  </main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[ch]));
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...options,
+    });
+    const text = await response.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+    if (!response.ok) {
+      const detail = body && body.detail ? body.detail : text;
+      throw new Error(detail || `request failed (${response.status})`);
+    }
+    return body;
+  }
+
+  async function loadHealth() {
+    try {
+      const health = await api("/api/health");
+      $("health").textContent = `v${health.version} · database ${health.database ? "ready" : "not initialised"}`;
+    } catch (error) {
+      $("health").textContent = `offline: ${error.message}`;
+    }
+  }
+
+  async function loadDocuments() {
+    const list = $("document-list");
+    try {
+      const documents = await api("/api/documents");
+      list.innerHTML = documents.length
+        ? documents.map((doc) => `
+            <li class="item" title="${escapeHtml(doc.source_uri)}">
+              <div class="title">${escapeHtml(doc.title || doc.id)}</div>
+              <div class="sub">${escapeHtml(doc.format)} · ${doc.section_count} sections · ${escapeHtml(doc.id)}</div>
+            </li>`).join("")
+        : `<li class="sub" style="color:var(--muted)">No documents ingested yet.</li>`;
+    } catch (error) {
+      list.innerHTML = `<li class="error">${escapeHtml(error.message)}</li>`;
+    }
+  }
+
+  async function loadTraces() {
+    const list = $("trace-list");
+    try {
+      const traces = await api("/api/traces?limit=20");
+      list.innerHTML = traces.length
+        ? traces.map((trace) => `
+            <li class="item" data-trace="${escapeHtml(trace.id)}">
+              <div class="title">${escapeHtml(trace.question.slice(0, 80))}</div>
+              <div class="sub">${escapeHtml(trace.status)} · ${escapeHtml(trace.created_at.slice(0, 19))} · ${trace.duration_ms ?? "-"} ms</div>
+            </li>`).join("")
+        : `<li class="sub" style="color:var(--muted)">No traces yet.</li>`;
+      list.querySelectorAll("[data-trace]").forEach((node) => {
+        node.addEventListener("click", () => showTrace(node.dataset.trace));
+      });
+    } catch (error) {
+      list.innerHTML = `<li class="error">${escapeHtml(error.message)}</li>`;
+    }
+  }
+
+  async function showTrace(traceId) {
+    const detail = $("trace-detail");
+    detail.classList.remove("hidden");
+    detail.textContent = "loading…";
+    try {
+      const trace = await api(`/api/traces/${encodeURIComponent(traceId)}`);
+      const stages = trace.stages.map((stage) => `
+        <details>
+          <summary>${escapeHtml(stage.name)} <span class="meta">${stage.duration_ms.toFixed(1)} ms</span></summary>
+          <pre>${escapeHtml(JSON.stringify(stage.data, null, 2))}</pre>
+        </details>`).join("");
+      detail.innerHTML = `
+        <div class="title"><strong>${escapeHtml(trace.question)}</strong></div>
+        <div class="meta">
+          <span class="pill ${trace.status === "succeeded" ? "ok" : trace.status === "abstained" ? "warn" : "bad"}">${escapeHtml(trace.status)}</span>
+          ${escapeHtml(trace.id)} · ${escapeHtml(trace.created_at.slice(0, 19))}
+        </div>
+        ${trace.answer ? `<div style="margin:12px 0;">${escapeHtml(trace.answer)}</div>` : ""}
+        ${stages}`;
+    } catch (error) {
+      detail.innerHTML = `<div class="error">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function ask() {
+    const question = $("question").value.trim();
+    const errorBox = $("ask-error");
+    const answerBox = $("answer");
+    const evidenceBox = $("evidence");
+    errorBox.textContent = "";
+    if (!question) { errorBox.textContent = "Enter a question first."; return; }
+
+    $("ask").disabled = true;
+    answerBox.classList.remove("hidden");
+    answerBox.textContent = "thinking…";
+    evidenceBox.innerHTML = "";
+    try {
+      const result = await api("/api/ask", {
+        method: "POST",
+        body: JSON.stringify({
+          question,
+          top_k: Number($("topk").value) || 8,
+          planner: $("planner").value,
+          verification: $("verification").value,
+        }),
+      });
+      answerBox.innerHTML = `
+        <div class="answer">${escapeHtml(result.answer)}</div>
+        <div class="meta">
+          <span class="pill ${result.status === "succeeded" ? "ok" : "warn"}">${escapeHtml(result.status)}</span>
+          ${result.citations.map((citation) => `<span class="pill">${escapeHtml(citation)}</span>`).join("")}
+          ${result.confidence ? `<span class="pill">confidence: ${escapeHtml(result.confidence)}</span>` : ""}
+          ${result.support_ratio !== null && result.support_ratio !== undefined ? `<span class="pill">support: ${(result.support_ratio * 100).toFixed(0)}%</span>` : ""}
+        </div>
+        <div class="meta">trace: ${escapeHtml(result.trace_id)}</div>`;
+      evidenceBox.innerHTML = result.evidence.length
+        ? `<h2 style="margin-top:18px;">Evidence</h2>` + result.evidence.map((item) => `
+            <div class="evidence-item">
+              <div><span class="tag">[${escapeHtml(item.id)}]</span> <span class="meta">${escapeHtml(item.breadcrumb)} · score ${item.score.toFixed(3)}</span></div>
+              <div>${escapeHtml(item.text)}</div>
+            </div>`).join("")
+        : "";
+      await loadTraces();
+    } catch (error) {
+      answerBox.classList.add("hidden");
+      errorBox.textContent = error.message;
+    } finally {
+      $("ask").disabled = false;
+    }
+  }
+
+  $("ask").addEventListener("click", ask);
+  loadHealth();
+  loadDocuments();
+  loadTraces();
+</script>
+</body>
+</html>

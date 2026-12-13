@@ -1,7 +1,7 @@
 # Roadmap
 
 Completed: **M0 Foundation**, **M1 Ingestion**, **M2 Indexing**, **M3 Baseline QA**,
-**M4 Advanced Retrieval**, **M5 Verification**, **M6 Evaluation Lab**.
+**M4 Advanced Retrieval**, **M5 Verification**, **M6 Evaluation Lab**, **M7 Interfaces**.
 
 | Milestone | Scope | Exit criteria |
 |---|---|---|

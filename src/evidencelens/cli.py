@@ -656,6 +656,22 @@ def eval_run(
         console.print(f"wrote {json_path} and {md_path}")
 
 
+@app.command()
+def serve(
+    ctx: typer.Context,
+    host: Annotated[str, typer.Option("--host", help="Bind address.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8000,
+) -> None:
+    """Run the local API and trace-inspector UI."""
+    settings = _settings(ctx)
+
+    import uvicorn
+
+    from evidencelens.api import create_app
+
+    uvicorn.run(create_app(settings), host=host, port=port)
+
+
 @db_app.command("init")
 def db_init(ctx: typer.Context) -> None:
     """Create the data directory and apply pending migrations."""

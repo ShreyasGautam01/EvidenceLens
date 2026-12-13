@@ -19,15 +19,15 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation** through **M6 - Evaluation Lab** are implemented:
+Milestones **M0 - Foundation** through **M7 - Interfaces** are implemented:
 project scaffold, configuration, domain models, SQLite store with versioned migrations
 and an FTS5 index, CLI, CI, structure-aware ingestion for PDF, Markdown and plain text,
 retrieval units with local embeddings, BM25 and exact vector search, hybrid retrieval
 with RRF and cross-encoder reranking, budgeted evidence assembly, grounded generation
 with citations, persisted query traces, query classification and planning, multi-query
 retrieval, comparative topic splitting, MMR diversity, claim-level verification with
-confidence and abstention policies, and a reproducible retrieval-ablation harness with
-gold datasets and JSON/Markdown reports. Interfaces and hardening follow in M7-M8
+confidence and abstention policies, a reproducible retrieval-ablation harness, and a
+local FastAPI service with a trace-inspector UI. Final hardening follows in M8
 (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
@@ -64,6 +64,7 @@ evidencelens ask QUESTION      # grounded, cited answer (--planner, --no-mmr, --
 evidencelens trace list        # recent query traces
 evidencelens trace show ID     # every stage of one trace
 evidencelens eval run DATASET  # retrieval ablation with reproducible reports
+evidencelens serve            # local API + trace inspector at http://127.0.0.1:8000
 ```
 
 `ask` verifies its own claims by default (`--verification basic`). Use
@@ -110,6 +111,7 @@ src/evidencelens/
   verify/           claim splitting, support checking, confidence and abstention
   evaluate/         gold datasets, retrieval metrics, ablation runner
   generate/         LLM port, evidence context, prompts, citations
+  api/              FastAPI service and the trace-inspector UI
   answer.py         end-to-end answer orchestration
   tracing.py        persisted, stage-by-stage query traces
   models/           domain models (document tree, query traces)
