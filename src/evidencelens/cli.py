@@ -29,6 +29,7 @@ from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
 from evidencelens.tracing import find_trace_ids, list_traces, load_trace
+from evidencelens.verify import VerificationMode
 
 app = typer.Typer(
     name="evidencelens",
@@ -357,12 +358,24 @@ def ask(
     no_mmr: Annotated[
         bool, typer.Option("--no-mmr", help="Disable MMR diversity selection.")
     ] = False,
+    verification_mode: Annotated[
+        str, typer.Option("--verification", help="Claim verification: off, basic or strict.")
+    ] = "basic",
+    min_support: Annotated[
+        float,
+        typer.Option("--min-support", min=0.0, max=1.0, help="Abstention support threshold."),
+    ] = 0.6,
 ) -> None:
     """Answer a question with citations and a recorded trace."""
     settings = _settings(ctx)
     database = Database(settings.database_path)
     if not database.exists():
         _fail("database not initialised; run 'evidencelens db init'")
+
+    try:
+        verification = VerificationMode(verification_mode)
+    except ValueError:
+        _fail("verification must be 'off', 'basic' or 'strict'")
 
     llm = _llm(settings)
     planner: QueryPlanner
@@ -384,6 +397,8 @@ def ask(
         llm,
         planner=planner,
         use_mmr=not no_mmr,
+        verification=verification,
+        min_support_ratio=min_support,
         context_budget_tokens=context_budget,
     )
     try:
@@ -406,6 +421,13 @@ def ask(
                 escape(item.text[:120]),
             )
         console.print(table)
+    if result.verification is not None:
+        report = result.verification
+        console.print(
+            f"[dim]confidence: {report.confidence.value}"
+            f"  support: {report.supported}/{len(report.assessments)}"
+            f"  contradictions: {len(report.conflicts)}[/dim]"
+        )
     console.print(f"[dim]trace: {result.trace_id}[/dim]")
 
 

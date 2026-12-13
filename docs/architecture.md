@@ -66,6 +66,11 @@ exact baseline.
    evidence, drop or regenerate unsupported claims, abstain when support is
    insufficient.
 
+Verification modes: `basic` annotates low-support answers and reports confidence,
+`strict` abstains on low support or any contradiction, `off` skips the extra model
+call. Confidence is derived from measured support, never from the model's own
+self-report.
+
 Advanced strategies (query decomposition, iterative retrieval, comparative and
 aggregative routes, hierarchical summaries) are introduced per milestone and kept only
 if ablations show improvement.

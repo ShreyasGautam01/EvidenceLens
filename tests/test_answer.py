@@ -14,6 +14,7 @@ from evidencelens.ingest.service import Ingestor
 from evidencelens.retrieve import HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.tracing import load_trace
+from evidencelens.verify import VerificationMode
 from tests.fakes import BagOfWordsEmbedder, KeywordReranker, ScriptedLLM
 
 VOCABULARY = [
@@ -52,7 +53,13 @@ def database(tmp_path: Path) -> Database:
 
 def _service(database: Database, llm: ScriptedLLM) -> AnswerService:
     retriever = HybridRetriever(database, BagOfWordsEmbedder(VOCABULARY), KeywordReranker())
-    return AnswerService(database, retriever, llm, context_budget_tokens=1000)
+    return AnswerService(
+        database,
+        retriever,
+        llm,
+        verification=VerificationMode.OFF,
+        context_budget_tokens=1000,
+    )
 
 
 def test_answers_with_citations_and_full_trace(database: Database) -> None:
@@ -131,3 +138,86 @@ def test_llm_failure_records_failed_trace(database: Database) -> None:
     with database.session() as conn:
         statuses = [row["status"] for row in conn.execute("SELECT status FROM traces")]
     assert statuses == ["failed"]
+
+
+def _verifying_service(
+    database: Database,
+    llm: ScriptedLLM,
+    mode: VerificationMode = VerificationMode.STRICT,
+) -> AnswerService:
+    retriever = HybridRetriever(database, BagOfWordsEmbedder(VOCABULARY), KeywordReranker())
+    return AnswerService(
+        database,
+        retriever,
+        llm,
+        verification=mode,
+        context_budget_tokens=1000,
+    )
+
+
+def test_verification_records_supported_claims(database: Database) -> None:
+    llm = ScriptedLLM(
+        [
+            "Hybrid retrieval fuses signals [E1].",
+            '[{"claim_index": 0, "verdict": "supported", "confidence": 0.9,'
+            ' "rationale": "E1 states it"}]',
+        ]
+    )
+    result = _verifying_service(database, llm, VerificationMode.BASIC).answer(
+        "What does hybrid retrieval do?"
+    )
+    assert result.verification is not None
+    assert result.verification.supported == 1
+    assert result.verification.confidence.value == "high"
+    assert result.status.value == "succeeded"
+    assert "Note:" not in result.answer
+
+
+def test_strict_mode_abstains_on_unsupported_claims(database: Database) -> None:
+    llm = ScriptedLLM(
+        [
+            "An unverifiable claim [E1].",
+            '[{"claim_index": 0, "verdict": "unsupported", "confidence": 0.2,'
+            ' "rationale": "not in evidence"}]',
+        ]
+    )
+    result = _verifying_service(database, llm, VerificationMode.STRICT).answer(
+        "What does hybrid retrieval do?"
+    )
+    assert result.status.value == "abstained"
+    assert result.answer.startswith("I could not find")
+
+    trace = load_trace(database, result.trace_id)
+    assert trace is not None
+    stage = trace.stages[-1]
+    assert stage.name == "verification"
+    assert stage.data["abstain"] is True
+
+
+def test_basic_mode_annotates_low_support(database: Database) -> None:
+    llm = ScriptedLLM(
+        [
+            "An unverifiable claim [E1].",
+            '[{"claim_index": 0, "verdict": "unsupported", "confidence": 0.2,'
+            ' "rationale": "not in evidence"}]',
+        ]
+    )
+    result = _verifying_service(database, llm, VerificationMode.BASIC).answer(
+        "What does hybrid retrieval do?"
+    )
+    assert result.status.value == "succeeded"
+    assert result.answer.endswith(
+        "Note: some claims could not be verified against the cited evidence."
+    )
+    assert result.verification is not None
+    assert result.verification.confidence.value == "low"
+
+
+def test_verifier_failure_marks_claims_unsupported(database: Database) -> None:
+    llm = ScriptedLLM(["Hybrid retrieval fuses signals [E1]."])
+    result = _verifying_service(database, llm, VerificationMode.BASIC).answer(
+        "What does hybrid retrieval do?"
+    )
+    assert result.verification is not None
+    assert result.verification.supported == 0
+    assert result.status.value == "succeeded"

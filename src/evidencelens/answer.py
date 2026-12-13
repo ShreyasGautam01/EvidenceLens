@@ -1,4 +1,4 @@
-"""Answer orchestration: plan, retrieve, assemble, generate and trace."""
+"""Answer orchestration: plan, retrieve, assemble, generate, verify and trace."""
 
 from __future__ import annotations
 
@@ -16,10 +16,19 @@ from evidencelens.retrieve.mmr import mmr_select
 from evidencelens.retrieve.retriever import HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.tracing import TraceRecorder
+from evidencelens.verify.claims import split_claims
+from evidencelens.verify.policy import (
+    VerificationMode,
+    VerificationPolicy,
+    VerificationReport,
+    build_report,
+)
+from evidencelens.verify.support import ClaimVerifier, LLMClaimVerifier
 
 ABSTENTION_MESSAGE = (
     "I could not find enough evidence in the indexed documents to answer this question."
 )
+UNVERIFIED_NOTE = "\n\nNote: some claims could not be verified against the cited evidence."
 
 _DIVERSITY_TYPES = (QueryType.COMPARATIVE, QueryType.AGGREGATIVE)
 
@@ -33,6 +42,7 @@ class AnswerResult:
     status: TraceStatus
     evidence: tuple[Evidence, ...]
     citations: tuple[str, ...]
+    verification: VerificationReport | None = None
 
 
 class AnswerService:
@@ -45,6 +55,9 @@ class AnswerService:
         llm: LLM,
         *,
         planner: QueryPlanner | None = None,
+        verifier: ClaimVerifier | None = None,
+        verification: VerificationMode = VerificationMode.BASIC,
+        min_support_ratio: float = 0.6,
         use_mmr: bool = True,
         context_budget_tokens: int = 3000,
         candidate_k: int = 50,
@@ -53,6 +66,9 @@ class AnswerService:
         self._retriever = retriever
         self._llm = llm
         self._planner = planner if planner is not None else HeuristicPlanner()
+        self._verifier = verifier
+        self._verification = verification
+        self._policy = VerificationPolicy(mode=verification, min_support_ratio=min_support_ratio)
         self._use_mmr = use_mmr
         self._context_budget = context_budget_tokens
         self._candidate_k = candidate_k
@@ -110,21 +126,57 @@ class AnswerService:
                 messages = build_messages(question, evidence, task=plan.type.value)
                 answer = self._llm.complete(messages)
                 data["model"] = self._llm.model_name
+                data["answer"] = answer
 
             with recorder.stage("citation_check") as data:
                 citations = parse_citations(answer)
                 unknown = unknown_citations(answer, [item.id for item in evidence])
                 data["citations"] = citations
                 data["unknown"] = unknown
+
+            status = TraceStatus.SUCCEEDED
+            final_answer = answer
+            report: VerificationReport | None = None
+
+            if self._verification is not VerificationMode.OFF:
+                with recorder.stage("verification") as data:
+                    verifier = self._verifier or LLMClaimVerifier(self._llm)
+                    claims = split_claims(answer)
+                    assessments = verifier.verify(claims, {item.id: item for item in evidence})
+                    report = build_report(assessments, self._policy)
+                    data["claims"] = len(claims)
+                    data["supported"] = report.supported
+                    data["contradicted"] = report.contradicted
+                    data["unsupported"] = report.unsupported
+                    data["support_ratio"] = round(report.support_ratio, 4)
+                    data["confidence"] = report.confidence.value
+                    data["conflicts"] = list(report.conflicts)
+                    data["abstain"] = report.abstain
+                    data["verdicts"] = [
+                        {
+                            "claim": item.claim.text[:160],
+                            "verdict": item.verdict.value,
+                            "confidence": round(item.confidence, 3),
+                        }
+                        for item in assessments
+                    ]
+                    if report.abstain:
+                        status = TraceStatus.ABSTAINED
+                        final_answer = ABSTENTION_MESSAGE
+                    elif self._verification is VerificationMode.BASIC and (
+                        report.support_ratio < self._policy.min_support_ratio or report.conflicts
+                    ):
+                        final_answer = answer + UNVERIFIED_NOTE
         except Exception:
             recorder.finish(answer=None, status=TraceStatus.FAILED)
             raise
 
-        trace_id = recorder.finish(answer=answer)
+        trace_id = recorder.finish(answer=final_answer, status=status)
         return AnswerResult(
-            answer=answer,
+            answer=final_answer,
             trace_id=trace_id,
-            status=TraceStatus.SUCCEEDED,
+            status=status,
             evidence=tuple(evidence),
             citations=tuple(citations),
+            verification=report,
         )

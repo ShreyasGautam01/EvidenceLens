@@ -19,14 +19,15 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation** through **M4 - Advanced Retrieval** are implemented:
+Milestones **M0 - Foundation** through **M5 - Verification** are implemented:
 project scaffold, configuration, domain models, SQLite store with versioned migrations
 and an FTS5 index, CLI, CI, structure-aware ingestion for PDF, Markdown and plain text,
 retrieval units with local embeddings, BM25 and exact vector search, hybrid retrieval
 with RRF and cross-encoder reranking, budgeted evidence assembly, grounded generation
 with citations, persisted query traces, query classification and planning, multi-query
-retrieval, comparative topic splitting and MMR diversity. Evidence verification
-follows in M5-M8 (see [docs/roadmap.md](docs/roadmap.md)).
+retrieval, comparative topic splitting, MMR diversity, and claim-level verification with
+confidence, conflict reporting and abstention policies. The evaluation lab and
+interfaces follow in M6-M8 (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
 
@@ -58,10 +59,15 @@ evidencelens docs list         # list ingested documents
 evidencelens docs show ID      # show a document's section tree
 evidencelens index [ID...]     # chunk + embed documents (--no-embeddings for lexical only)
 evidencelens search QUERY      # search units (--mode lexical|dense, --limit N)
-evidencelens ask QUESTION      # grounded, cited answer (--planner heuristic|llm, --no-mmr)
+evidencelens ask QUESTION      # grounded, cited answer (--planner, --no-mmr, --verification)
 evidencelens trace list        # recent query traces
 evidencelens trace show ID     # every stage of one trace
 ```
+
+`ask` verifies its own claims by default (`--verification basic`). Use
+`--verification strict` to abstain when claims are unsupported or contradicted, or
+`--verification off` to skip the extra model call. `--min-support` sets the support
+ratio threshold.
 
 `ask` needs an LLM endpoint: set `EVIDENCELENS_LLM_API_KEY` for a hosted
 OpenAI-compatible API, or `EVIDENCELENS_LLM_BASE_URL` for a local server (Ollama,
@@ -99,6 +105,7 @@ src/evidencelens/
   index/            chunking, embeddings, indexing service, lexical/dense search
   retrieve/         hybrid retrieval, RRF fusion, MMR diversity, reranking
   reason/           query classification and planning
+  verify/           claim splitting, support checking, confidence and abstention
   generate/         LLM port, evidence context, prompts, citations
   answer.py         end-to-end answer orchestration
   tracing.py        persisted, stage-by-stage query traces
