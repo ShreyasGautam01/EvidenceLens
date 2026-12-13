@@ -10,7 +10,12 @@ import json
 from typing import Protocol
 
 from evidencelens.generate.llm import LLM, Message
-from evidencelens.reason.query import QueryPlan, QueryType, classify_query, split_comparison
+from evidencelens.reason.query import (
+    QueryPlan,
+    QueryType,
+    classify_query,
+    parse_comparison,
+)
 
 _PLANNER_PROMPT = (
     "You route research questions for a document retrieval system. "
@@ -35,11 +40,23 @@ class HeuristicPlanner:
     def plan(self, question: str) -> QueryPlan:
         query_type = classify_query(question)
         sub_queries: tuple[str, ...] = (question,)
+        criteria: str | None = None
         if query_type is QueryType.COMPARATIVE:
-            topics = split_comparison(question)
-            if topics is not None:
-                sub_queries = topics
-        return QueryPlan(type=query_type, sub_queries=sub_queries, rationale="heuristic")
+            spec = parse_comparison(question)
+            if spec is not None:
+                criteria = spec.criteria
+                queries = [question]
+                for topic in (spec.left, spec.right):
+                    topic_query = f"{topic} {spec.criteria}".strip() if spec.criteria else topic
+                    if topic_query not in queries:
+                        queries.append(topic_query)
+                sub_queries = tuple(queries)
+        return QueryPlan(
+            type=query_type,
+            sub_queries=sub_queries,
+            rationale="heuristic",
+            criteria=criteria,
+        )
 
 
 class LLMPlanner:

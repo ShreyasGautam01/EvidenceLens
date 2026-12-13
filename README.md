@@ -29,13 +29,15 @@ topic splitting, MMR diversity, claim-level verification with confidence and abs
 policies, a reproducible retrieval-ablation harness, a local FastAPI service with a
 trace-inspector UI, an opt-in LLM cache, and documented benchmarks.
 
-Post-release hardening (**R1-R3**) is also complete: provider capability profiles,
+Post-release hardening (**R1-R4**) is also complete: provider capability profiles,
 citation-scoped verification with support tiers, generation-safe embedding indexes,
 collection scoping, atomic checksummed migrations, untrusted-evidence prompt
 boundaries, evaluation schema v2 with stable quote labels and graded metrics with
 bootstrap CIs, answer/abstention/selective-risk reporting, precise page provenance,
-persisted blocks with table/code units, selective context expansion and explicit token
-accounting. See [docs/roadmap.md](docs/roadmap.md).
+persisted blocks with table/code units, selective context expansion, explicit token
+accounting, dependent multi-hop retrieval, map-reduce synthesis for aggregative
+questions, conversation state with follow-up rewriting, and comparative plans that
+keep the original question and shared criteria. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Requirements
 

@@ -35,7 +35,7 @@ from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_
 from evidencelens.index.generations import active_generation
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
-from evidencelens.reason import HeuristicPlanner, LLMPlanner, QueryPlanner
+from evidencelens.reason import ConversationStore, HeuristicPlanner, LLMPlanner, QueryPlanner
 from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.store.collections import lookup_collection_id
 from evidencelens.store.database import Database
@@ -429,6 +429,23 @@ def ask(
     no_expand: Annotated[
         bool, typer.Option("--no-expand", help="Disable neighbor context expansion.")
     ] = False,
+    no_multi_hop: Annotated[
+        bool, typer.Option("--no-multi-hop", help="Disable dependent multi-hop retrieval.")
+    ] = False,
+    no_map_reduce: Annotated[
+        bool,
+        typer.Option(
+            "--no-map-reduce",
+            help="Disable map-reduce synthesis for aggregative questions.",
+        ),
+    ] = False,
+    conversation: Annotated[
+        str | None,
+        typer.Option("--conversation", help="Conversation id for follow-up questions."),
+    ] = None,
+    new_conversation: Annotated[
+        bool, typer.Option("--new-conversation", help="Start a new conversation.")
+    ] = False,
     collection: Annotated[
         str | None, typer.Option("--collection", "-c", help="Restrict to a collection.")
     ] = None,
@@ -438,6 +455,10 @@ def ask(
     database = Database(settings.database_path)
     if not database.exists():
         _fail("database not initialised; run 'evidencelens db init'")
+
+    conversation_id = conversation
+    if new_conversation:
+        conversation_id = ConversationStore(database).create()
 
     collection_id = _collection_id(database, collection)
     try:
@@ -468,12 +489,19 @@ def ask(
         planner=planner,
         use_mmr=not no_mmr,
         expand_context=not no_expand,
+        multi_hop=not no_multi_hop,
+        map_reduce=not no_map_reduce,
         verification=verification,
         min_support_ratio=min_support,
         context_budget_tokens=context_budget,
     )
     try:
-        result = service.answer(question, top_k=top_k, collection_id=collection_id)
+        result = service.answer(
+            question,
+            top_k=top_k,
+            collection_id=collection_id,
+            conversation_id=conversation_id,
+        )
     except EvidenceLensError as exc:
         _fail(str(exc))
 
@@ -506,6 +534,8 @@ def ask(
             f" {', '.join(result.invalid_citations)}"
         )
     console.print(f"[dim]trace: {result.trace_id}[/dim]")
+    if conversation_id:
+        console.print(f"[dim]conversation: {conversation_id}[/dim]")
 
 
 @docs_app.command("list")

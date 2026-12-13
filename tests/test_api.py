@@ -114,6 +114,23 @@ def test_ui_is_served(client: TestClient) -> None:
     assert "EvidenceLens" in response.text
 
 
+def test_conversation_endpoint(client: TestClient) -> None:
+    created = client.post("/api/conversations")
+    assert created.status_code == 200
+    conversation_id = created.json()["id"]
+
+    response = client.post(
+        "/api/ask",
+        json={
+            "question": "What does hybrid retrieval do?",
+            "verification": "off",
+            "conversation_id": conversation_id,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["conversation_id"] == conversation_id
+
+
 def test_missing_database_returns_503(tmp_path: Path) -> None:
     app = create_app(Settings(data_dir=tmp_path / "absent"))
     client = TestClient(app)

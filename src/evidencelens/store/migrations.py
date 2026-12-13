@@ -202,12 +202,31 @@ CREATE INDEX idx_blocks_document ON blocks(document_id);
 CREATE INDEX idx_blocks_section ON blocks(section_id);
 """
 
+_V6_SQL = """
+CREATE TABLE conversations (
+    id         TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE conversation_turns (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    question        TEXT NOT NULL,
+    answer          TEXT,
+    trace_id        TEXT,
+    created_at      TEXT NOT NULL
+);
+
+CREATE INDEX idx_turns_conversation ON conversation_turns(conversation_id, created_at);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
     Migration(3, "cache LLM responses", _V3_SQL),
     Migration(4, "embedding index generations", _V4_SQL),
     Migration(5, "page maps and persisted blocks", _V5_SQL),
+    Migration(6, "conversations and turns", _V6_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

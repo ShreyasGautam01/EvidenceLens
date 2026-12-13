@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 
 from evidencelens.answer import AnswerService
-from evidencelens.errors import GenerationError
+from evidencelens.errors import ConversationError, GenerationError
 from evidencelens.generate.llm import Message
 from evidencelens.index.indexer import Indexer
 from evidencelens.ingest.service import Ingestor
+from evidencelens.reason import ConversationStore
 from evidencelens.retrieve import HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.tracing import load_trace
@@ -95,9 +96,11 @@ def test_comparative_question_searches_both_topics(database: Database) -> None:
     assert trace is not None
     plan = trace.stages[0]
     assert plan.data["type"] == "comparative"
-    assert plan.data["sub_queries"] == ["hybrid retrieval", "reranking"]
+    assert plan.data["sub_queries"][0] == "compare hybrid retrieval and reranking"
+    assert "hybrid retrieval" in plan.data["sub_queries"]
+    assert "reranking" in plan.data["sub_queries"]
     retrieval = trace.stages[1]
-    assert len(retrieval.data["sub_queries"]) == 2
+    assert len(retrieval.data["sub_queries"]) == 3
     assert retrieval.data["mmr"] is True
 
 
@@ -218,3 +221,54 @@ def test_invalid_citation_is_flagged(database: Database) -> None:
     result = _service(database, llm).answer("What does hybrid retrieval do?")
     assert result.invalid_citations == ("E999",)
     assert "citations refer to evidence that was not provided" in result.answer
+
+
+def test_multi_hop_question_uses_hop_strategy(database: Database) -> None:
+    llm = ScriptedLLM(["Hybrid retrieval fuses signals [E1]."])
+    result = _service(database, llm).answer(
+        "What does hybrid retrieval do and then how is reranking evaluated?"
+    )
+    trace = load_trace(database, result.trace_id)
+    assert trace is not None
+    retrieval = trace.stages[1]
+    assert retrieval.data["strategy"] == "multi_hop"
+
+
+def test_aggregative_question_uses_map_reduce(database: Database) -> None:
+    llm = ScriptedLLM(["source summary [E1]", "final synthesis [E1]"])
+    result = _service(database, llm).answer("Summarize the main themes of the corpus")
+    trace = load_trace(database, result.trace_id)
+    assert trace is not None
+    generation = next(stage for stage in trace.stages if stage.name == "generation")
+    assert generation.data["strategy"] == "map_reduce"
+    assert len(generation.data["summaries"]) == 1
+    assert result.answer == "final synthesis [E1]"
+
+
+def test_conversation_rewrites_follow_up(database: Database) -> None:
+    store = ConversationStore(database)
+    conversation_id = store.create()
+    llm = ScriptedLLM(
+        ["Hybrid retrieval fuses signals [E1].", "Reranking improves precision [E1]."]
+    )
+    service = _service(database, llm)
+
+    service.answer("What does hybrid retrieval do?", conversation_id=conversation_id)
+    second = service.answer("what about the second one?", conversation_id=conversation_id)
+
+    trace = load_trace(database, second.trace_id)
+    assert trace is not None
+    plan = trace.stages[0]
+    assert plan.data["effective_question"].startswith("what about the second one?")
+    assert "Previous question: What does hybrid retrieval do?" in plan.data["effective_question"]
+
+    history = store.history(conversation_id)
+    assert [turn.question for turn in history] == [
+        "What does hybrid retrieval do?",
+        "what about the second one?",
+    ]
+
+
+def test_unknown_conversation_fails(database: Database) -> None:
+    with pytest.raises(ConversationError):
+        _service(database, ScriptedLLM([])).answer("question", conversation_id="conv_missing")

@@ -35,6 +35,7 @@ class Evidence:
     page_start: int | None
     page_end: int | None
     score: float
+    document_id: str | None = None
 
 
 def evidence_cost(item: Evidence, counter: TokenCounter) -> int:
@@ -73,6 +74,7 @@ def assemble_evidence(
             page_start=unit.page_start,
             page_end=unit.page_end,
             score=unit.score,
+            document_id=unit.document_id,
         )
         cost = evidence_cost(candidate, token_counter)
         if selected and used + cost > budget_tokens:

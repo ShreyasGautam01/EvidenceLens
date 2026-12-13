@@ -77,9 +77,30 @@ Verification modes: `basic` annotates low-support answers and reports confidence
 call. Confidence is derived from measured support, never from the model's own
 self-report.
 
-Advanced strategies (query decomposition, iterative retrieval, comparative and
-aggregative routes, hierarchical summaries) are introduced per milestone and kept only
-if ablations show improvement.
+Advanced strategies (query decomposition, dependent multi-hop retrieval, map-reduce
+synthesis for aggregative questions, comparative plans that preserve shared criteria,
+conversation-aware follow-up rewriting, hierarchical summaries) are introduced per
+milestone and kept only if ablations show improvement.
+
+## Query strategies
+
+| Plan type | Retrieval | Generation |
+|---|---|---|
+| lookup | one hybrid pass | direct answer |
+| comparative | original question + per-topic queries with the shared criterion; MMR | compare sides |
+| multi-hop | sequential hops; earlier findings are injected into later queries | step-by-step synthesis |
+| aggregative | broad retrieval; MMR | map per source, then reduce |
+| follow-up | previous turns are used to rewrite the question | direct answer |
+
+Every strategy records its plan and intermediate steps in the trace. Retrieval
+expansions, hop findings, map summaries and rewrites are all inspectable.
+
+## Conversations
+
+Conversation turns live in SQLite (`conversations`, `conversation_turns`). A follow-up
+is rewritten into a standalone query by a `QueryRewriter` (deterministic by default,
+LLM-backed optionally) before planning, so retrieval never depends on unresolved
+pronouns. The original and rewritten questions are both stored in the trace.
 
 ## Extensibility points
 

@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
+from evidencelens.errors import ConversationError
+from evidencelens.generate.aggregate import AggregativeSynthesizer
 from evidencelens.generate.citations import parse_citations, unknown_citations
 from evidencelens.generate.context import Evidence, assemble_evidence, evidence_cost
 from evidencelens.generate.llm import LLM
 from evidencelens.generate.prompts import build_messages
 from evidencelens.generate.tokens import ApproximateTokenCounter, TokenCounter
 from evidencelens.models.trace import TraceStatus
+from evidencelens.reason.conversation import (
+    ConversationStore,
+    HeuristicRewriter,
+    QueryRewriter,
+)
+from evidencelens.reason.multihop import MultiHopExecutor
 from evidencelens.reason.planner import HeuristicPlanner, QueryPlanner
 from evidencelens.reason.query import QueryType
 from evidencelens.retrieve.expansion import expand_context
@@ -60,6 +68,7 @@ class AnswerService:
         *,
         planner: QueryPlanner | None = None,
         verifier: ClaimVerifier | None = None,
+        rewriter: QueryRewriter | None = None,
         verification: VerificationMode = VerificationMode.BASIC,
         min_support_ratio: float = 0.6,
         use_mmr: bool = True,
@@ -67,6 +76,9 @@ class AnswerService:
         max_expansions: int = 2,
         expansion_budget_tokens: int = 400,
         token_counter: TokenCounter | None = None,
+        multi_hop: bool = True,
+        max_hops: int = 3,
+        map_reduce: bool = True,
         context_budget_tokens: int = 3000,
         candidate_k: int = 50,
     ) -> None:
@@ -75,6 +87,7 @@ class AnswerService:
         self._llm = llm
         self._planner = planner if planner is not None else HeuristicPlanner()
         self._verifier = verifier
+        self._rewriter = rewriter if rewriter is not None else HeuristicRewriter()
         self._verification = verification
         self._policy = VerificationPolicy(mode=verification, min_support_ratio=min_support_ratio)
         self._use_mmr = use_mmr
@@ -82,39 +95,73 @@ class AnswerService:
         self._max_expansions = max_expansions
         self._expansion_budget = expansion_budget_tokens
         self._token_counter = token_counter or ApproximateTokenCounter()
+        self._multi_hop = multi_hop
+        self._max_hops = max_hops
+        self._map_reduce = map_reduce
         self._context_budget = context_budget_tokens
         self._candidate_k = candidate_k
 
     def answer(
-        self, question: str, *, top_k: int = 8, collection_id: str | None = None
+        self,
+        question: str,
+        *,
+        top_k: int = 8,
+        collection_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> AnswerResult:
         """Answer one question, persisting an inspectable trace."""
         recorder = TraceRecorder(self._database, question)
+        conversation: ConversationStore | None = None
+        effective_question = question
         try:
+            if conversation_id is not None:
+                conversation = ConversationStore(self._database)
+                if not conversation.exists(conversation_id):
+                    raise ConversationError(f"conversation not found: {conversation_id}")
+                effective_question = self._rewriter.rewrite(
+                    question, conversation.history(conversation_id)
+                )
+
             with recorder.stage("plan") as data:
-                plan = self._planner.plan(question)
+                plan = self._planner.plan(effective_question)
+                data["question"] = question
+                data["effective_question"] = effective_question
                 data["type"] = plan.type.value
                 data["sub_queries"] = list(plan.sub_queries)
                 data["rationale"] = plan.rationale
 
             with recorder.stage("retrieval") as data:
-                groups = [
-                    self._retriever.retrieve(
-                        sub_query,
+                if plan.type is QueryType.MULTI_HOP and self._multi_hop:
+                    hop_result = MultiHopExecutor(
+                        self._retriever, self._llm, max_hops=self._max_hops
+                    ).run(
+                        effective_question,
+                        plan.sub_queries,
                         candidate_k=self._candidate_k,
-                        limit=top_k,
                         collection_id=collection_id,
                     )
-                    for sub_query in plan.sub_queries
-                ]
-                merged = merge_units(groups)
+                    merged = list(hop_result.units)
+                    data["strategy"] = "multi_hop"
+                    data["hops"] = [asdict(hop) for hop in hop_result.hops]
+                else:
+                    groups = [
+                        self._retriever.retrieve(
+                            sub_query,
+                            candidate_k=self._candidate_k,
+                            limit=top_k,
+                            collection_id=collection_id,
+                        )
+                        for sub_query in plan.sub_queries
+                    ]
+                    merged = merge_units(groups)
+                    data["strategy"] = "single_pass"
+                    data["sub_queries"] = [
+                        {"query": sub_query, "units": len(group)}
+                        for sub_query, group in zip(plan.sub_queries, groups, strict=True)
+                    ]
                 diverse = self._use_mmr and plan.type in _DIVERSITY_TYPES
                 if diverse:
                     merged = mmr_select(merged, limit=max(top_k, 1))
-                data["sub_queries"] = [
-                    {"query": sub_query, "units": len(group)}
-                    for sub_query, group in zip(plan.sub_queries, groups, strict=True)
-                ]
                 data["merged"] = len(merged)
                 data["mmr"] = diverse
                 data["collection_id"] = collection_id
@@ -132,7 +179,7 @@ class AnswerService:
                     expansion = expand_context(
                         self._database,
                         merged,
-                        question,
+                        effective_question,
                         max_expansions=self._max_expansions,
                         budget_tokens=self._expansion_budget,
                     )
@@ -156,6 +203,8 @@ class AnswerService:
 
             if not evidence:
                 trace_id = recorder.finish(answer=ABSTENTION_MESSAGE, status=TraceStatus.ABSTAINED)
+                if conversation is not None and conversation_id is not None:
+                    conversation.append(conversation_id, question, ABSTENTION_MESSAGE, trace_id)
                 return AnswerResult(
                     answer=ABSTENTION_MESSAGE,
                     trace_id=trace_id,
@@ -165,8 +214,24 @@ class AnswerService:
                 )
 
             with recorder.stage("generation") as data:
-                messages = build_messages(question, evidence, task=plan.type.value)
-                answer = self._llm.complete(messages)
+                if plan.type is QueryType.AGGREGATIVE and self._map_reduce:
+                    aggregative = AggregativeSynthesizer(self._llm).synthesize(
+                        effective_question, evidence
+                    )
+                    answer = aggregative.answer
+                    data["strategy"] = "map_reduce"
+                    data["summaries"] = [
+                        {
+                            "document_id": summary.document_id,
+                            "evidence_ids": list(summary.evidence_ids),
+                            "summary": summary.summary,
+                        }
+                        for summary in aggregative.summaries
+                    ]
+                else:
+                    messages = build_messages(effective_question, evidence, task=plan.type.value)
+                    answer = self._llm.complete(messages)
+                    data["strategy"] = "single_pass"
                 data["model"] = self._llm.model_name
                 data["answer"] = answer
 
@@ -232,6 +297,8 @@ class AnswerService:
             raise
 
         trace_id = recorder.finish(answer=final_answer, status=status)
+        if conversation is not None and conversation_id is not None:
+            conversation.append(conversation_id, question, final_answer, trace_id)
         return AnswerResult(
             answer=final_answer,
             trace_id=trace_id,

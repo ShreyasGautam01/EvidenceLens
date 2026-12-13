@@ -45,3 +45,7 @@ class GenerationError(EvidenceLensError):
 
 class VerificationError(EvidenceLensError):
     """Claim verification failure."""
+
+
+class ConversationError(EvidenceLensError):
+    """A conversation could not be resolved or updated."""

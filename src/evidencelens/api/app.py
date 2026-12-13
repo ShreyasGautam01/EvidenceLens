@@ -17,6 +17,7 @@ from evidencelens.answer import AnswerService
 from evidencelens.api.schemas import (
     AskRequest,
     AskResponse,
+    ConversationResponse,
     DocumentDetail,
     DocumentSummary,
     EvidenceModel,
@@ -31,7 +32,7 @@ from evidencelens.errors import EvidenceLensError
 from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
 from evidencelens.index import FastEmbedEmbedder, search_dense, search_lexical
 from evidencelens.index.embedding import Embedder
-from evidencelens.reason import HeuristicPlanner, LLMPlanner
+from evidencelens.reason import ConversationStore, HeuristicPlanner, LLMPlanner
 from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.retrieve.rerank import Reranker
 from evidencelens.store.collections import lookup_collection_id
@@ -212,6 +213,7 @@ def create_app(
                 payload.question,
                 top_k=payload.top_k,
                 collection_id=_resolve_collection(db, payload.collection),
+                conversation_id=payload.conversation_id,
             )
         except EvidenceLensError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -236,7 +238,13 @@ def create_app(
             ],
             support_ratio=verification.support_ratio if verification else None,
             support_tier=verification.support_tier.value if verification else None,
+            conversation_id=payload.conversation_id,
         )
+
+    @app.post("/api/conversations", response_model=ConversationResponse)
+    def create_conversation(request: Request) -> ConversationResponse:
+        db = require_database(request)
+        return ConversationResponse(id=ConversationStore(db).create())
 
     @app.get("/api/traces", response_model=list[TraceSummaryModel])
     def traces(request: Request, limit: int = 20) -> list[TraceSummaryModel]:

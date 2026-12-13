@@ -69,6 +69,7 @@ class AskRequest(BaseModel):
     planner: Literal["heuristic", "llm"] = "heuristic"
     verification: Literal["off", "basic", "strict"] = "basic"
     collection: str | None = None
+    conversation_id: str | None = None
 
 
 class EvidenceModel(BaseModel):
@@ -89,6 +90,11 @@ class AskResponse(BaseModel):
     evidence: list[EvidenceModel]
     support_ratio: float | None = None
     support_tier: str | None = None
+    conversation_id: str | None = None
+
+
+class ConversationResponse(BaseModel):
+    id: str
 
 
 class TraceSummaryModel(BaseModel):
