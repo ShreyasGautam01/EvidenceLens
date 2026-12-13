@@ -29,7 +29,7 @@ topic splitting, MMR diversity, claim-level verification with confidence and abs
 policies, a reproducible retrieval-ablation harness, a local FastAPI service with a
 trace-inspector UI, an opt-in LLM cache, and documented benchmarks.
 
-Post-release hardening (**R1-R4**) is also complete: provider capability profiles,
+Post-release hardening (**R1-R5**) is also complete: provider capability profiles,
 citation-scoped verification with support tiers, generation-safe embedding indexes,
 collection scoping, atomic checksummed migrations, untrusted-evidence prompt
 boundaries, evaluation schema v2 with stable quote labels and graded metrics with

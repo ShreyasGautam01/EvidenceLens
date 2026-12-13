@@ -28,13 +28,15 @@ class BaseRecord(BaseModel):
 
 
 class DocumentFormat(StrEnum):
-    """Supported source formats."""
+    """Supported source formats.
+
+    Only formats with a real parser are listed; adding a value means adding
+    an implementation and tests, not just an enum member.
+    """
 
     PDF = "pdf"
     MARKDOWN = "markdown"
     TEXT = "text"
-    HTML = "html"
-    DOCX = "docx"
 
 
 class UnitKind(StrEnum):

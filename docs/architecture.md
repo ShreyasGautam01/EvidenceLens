@@ -104,7 +104,8 @@ pronouns. The original and rewritten questions are both stored in the trace.
 
 ## Extensibility points
 
-- Parsers for PDF, Markdown, text, HTML, DOCX.
+- Parsers for PDF, Markdown and text today; HTML and DOCX are planned and
+  intentionally absent from the format enum until implemented.
 - Embedding and reranking models.
 - LLM providers via an OpenAI-compatible interface.
 - Vector index implementations.
