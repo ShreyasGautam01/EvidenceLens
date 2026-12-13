@@ -65,3 +65,108 @@ def test_empty_questions(tmp_path: Path) -> None:
 def test_schema_validation(tmp_path: Path) -> None:
     with pytest.raises(EvaluationError):
         load_dataset(_write(tmp_path, {"name": "x", "questions": [{"question": "no id"}]}))
+
+
+def test_v2_evidence_labels(tmp_path: Path) -> None:
+    payload = {
+        "schema_version": 2,
+        "name": "v2",
+        "split": "heldout",
+        "questions": [
+            {
+                "id": "q1",
+                "question": "Which model?",
+                "type": "comparative",
+                "expected_evidence": [
+                    {
+                        "quote": "Model A reached 95%",
+                        "relevance": 3,
+                        "source_uri": "a.md",
+                    }
+                ],
+                "required_aspects": ["recall"],
+                "reference_answer": "Model A",
+            }
+        ],
+    }
+    dataset = load_dataset(_write(tmp_path, payload))
+    assert dataset.schema_version == 2
+    assert dataset.split == "heldout"
+    label = dataset.questions[0].expected_evidence[0]
+    assert label.quote == "Model A reached 95%"
+    assert label.relevance == 3
+    assert label.source_uri == "a.md"
+
+
+def test_answerable_question_requires_a_label(tmp_path: Path) -> None:
+    with pytest.raises(EvaluationError):
+        load_dataset(
+            _write(
+                tmp_path,
+                {
+                    "schema_version": 2,
+                    "name": "x",
+                    "questions": [{"id": "q1", "question": "unlabeled?"}],
+                },
+            )
+        )
+
+
+def test_unanswerable_question_needs_no_label(tmp_path: Path) -> None:
+    dataset = load_dataset(
+        _write(
+            tmp_path,
+            {
+                "name": "x",
+                "questions": [{"id": "q1", "question": "no such thing?", "answerable": False}],
+            },
+        )
+    )
+    assert dataset.questions[0].answerable is False
+
+
+def test_duplicate_ids_are_rejected(tmp_path: Path) -> None:
+    with pytest.raises(EvaluationError):
+        load_dataset(
+            _write(
+                tmp_path,
+                {
+                    "name": "x",
+                    "questions": [
+                        {"id": "q1", "question": "a", "expected_phrases": ["a"]},
+                        {"id": "q1", "question": "b", "expected_phrases": ["b"]},
+                    ],
+                },
+            )
+        )
+
+
+def test_invalid_split_and_relevance_are_rejected(tmp_path: Path) -> None:
+    with pytest.raises(EvaluationError):
+        load_dataset(
+            _write(
+                tmp_path,
+                {
+                    "name": "x",
+                    "split": "training",
+                    "questions": [{"id": "q1", "question": "a", "expected_phrases": ["a"]}],
+                },
+            )
+        )
+    with pytest.raises(EvaluationError):
+        load_dataset(
+            _write(
+                tmp_path,
+                {
+                    "schema_version": 2,
+                    "name": "x",
+                    "questions": [
+                        {
+                            "id": "q1",
+                            "question": "a",
+                            "expected_evidence": [{"quote": "a", "relevance": 9}],
+                        }
+                    ],
+                },
+            )
+        )

@@ -1,7 +1,7 @@
 """Ablation runner: compare retrieval configurations over a gold dataset.
 
-Every report records the dataset hash, model names and git revision so a
-result can be reproduced or compared later.
+Every report records the dataset hash, split, model names and git revision
+so a result can be reproduced or compared later.
 """
 
 from __future__ import annotations
@@ -12,8 +12,17 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
-from evidencelens.evaluate.dataset import EvalDataset, EvalQuestion, dataset_hash
-from evidencelens.evaluate.metrics import mean, ndcg_from_gains, reciprocal_rank
+from evidencelens.evaluate.dataset import EvalDataset, dataset_hash
+from evidencelens.evaluate.metrics import (
+    bootstrap_ci,
+    graded_ndcg_at_k,
+    mean,
+    precision_at_k,
+    recall_at_k,
+    reciprocal_rank,
+    source_coverage,
+)
+from evidencelens.evaluate.resolution import resolve_question
 from evidencelens.index.embedding import Embedder
 from evidencelens.index.search import search_dense, search_lexical
 from evidencelens.retrieve.mmr import jaccard_similarity, mmr_select
@@ -57,9 +66,11 @@ class QuestionScore:
 
     question_id: str
     recall: float
+    precision: float
     ndcg: float
     reciprocal_rank: float
     diversity: float
+    source_coverage: float
     retrieved: tuple[str, ...]
 
 
@@ -69,9 +80,13 @@ class ConfigResult:
 
     config: RetrievalConfig
     recall: float
+    precision: float
     ndcg: float
     mrr: float
     diversity: float
+    source_coverage: float
+    recall_ci: tuple[float, float]
+    ndcg_ci: tuple[float, float]
     questions: tuple[QuestionScore, ...]
 
 
@@ -81,6 +96,7 @@ class AblationReport:
 
     dataset_name: str
     dataset_hash: str
+    split: str
     k: int
     embedding_model: str
     reranker_model: str | None
@@ -90,7 +106,7 @@ class AblationReport:
 
     def to_markdown(self) -> str:
         lines = [
-            f"# Ablation report: {self.dataset_name}",
+            f"# Ablation report: {self.dataset_name} ({self.split})",
             "",
             f"- dataset hash: `{self.dataset_hash}`",
             f"- k: {self.k}",
@@ -99,11 +115,17 @@ class AblationReport:
             f"- git: `{self.git_sha}`",
             f"- created: {self.created_at}",
             "",
-            "| config | recall@k | nDCG@k | MRR |",
-            "|---|---|---|---|",
+            "| config | recall@k [95% CI] | precision@k | nDCG@k [95% CI]"
+            " | MRR | diversity | source cov. |",
+            "|---|---|---|---|---|---|---|",
         ]
         lines.extend(
-            f"| {result.config.name} | {result.recall:.3f} | {result.ndcg:.3f} | {result.mrr:.3f} |"
+            f"| {result.config.name}"
+            f" | {result.recall:.3f} [{result.recall_ci[0]:.3f}, {result.recall_ci[1]:.3f}]"
+            f" | {result.precision:.3f}"
+            f" | {result.ndcg:.3f} [{result.ndcg_ci[0]:.3f}, {result.ndcg_ci[1]:.3f}]"
+            f" | {result.mrr:.3f} | {result.diversity:.3f}"
+            f" | {result.source_coverage:.3f} |"
             for result in self.results
         )
         return "\n".join(lines) + "\n"
@@ -123,31 +145,6 @@ def _git_sha() -> str:
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     return completed.stdout.strip() or "unknown"
-
-
-def _aspects(question: EvalQuestion) -> set[str]:
-    return {f"doc:{item}" for item in question.relevant_document_ids} | {
-        f"phrase:{item}" for item in question.expected_phrases
-    }
-
-
-def _covered(question: EvalQuestion, hits: Sequence[RankedHit]) -> set[str]:
-    covered: set[str] = set()
-    for hit in hits:
-        if hit.document_id in question.relevant_document_ids:
-            covered.add(f"doc:{hit.document_id}")
-        lowered = hit.text.lower()
-        for phrase in question.expected_phrases:
-            if phrase.lower() in lowered:
-                covered.add(f"phrase:{phrase}")
-    return covered
-
-
-def _is_relevant(question: EvalQuestion, hit: RankedHit) -> bool:
-    if hit.document_id in question.relevant_document_ids:
-        return True
-    lowered = hit.text.lower()
-    return any(phrase.lower() in lowered for phrase in question.expected_phrases)
 
 
 def _diversity(hits: Sequence[RankedHit]) -> float:
@@ -204,22 +201,25 @@ def run_ablation(
     k: int = 10,
     candidate_k: int = 50,
 ) -> AblationReport:
-    """Evaluate each configuration over the dataset's retrieval questions."""
+    """Evaluate each configuration over the dataset's answerable questions."""
     if any(config.rerank for config in configs) and reranker is None:
         raise ValueError("a reranker is required for configs with rerank=True")
 
     results: list[ConfigResult] = []
     for config in configs:
         recalls: list[float] = []
+        precisions: list[float] = []
         ndcgs: list[float] = []
         rrs: list[float] = []
         diversities: list[float] = []
+        coverages: list[float] = []
         question_scores: list[QuestionScore] = []
 
         for question in dataset.questions:
-            aspects = _aspects(question)
-            if not aspects:
+            resolved = resolve_question(database, question)
+            if not resolved.grades:
                 continue
+
             hits = _retrieve(
                 database,
                 embedder,
@@ -229,36 +229,31 @@ def run_ablation(
                 k=k,
                 candidate_k=candidate_k,
             )
-            covered = _covered(question, hits[:k])
-            recall = len(covered) / len(aspects)
-
-            # nDCG over aspect coverage: a hit gains only when it reveals an
-            # aspect not already covered higher in the ranking. This keeps the
-            # score in [0, 1] even when several hits support the same aspect.
-            cumulative: set[str] = set()
-            gains: list[float] = []
-            for hit in hits:
-                newly = _covered(question, [hit]) - cumulative
-                cumulative.update(newly)
-                gains.append(1.0 if newly else 0.0)
-            ndcg = ndcg_from_gains(gains, k, ideal_count=len(aspects))
-
-            relevant_ids = {hit.unit_id for hit in hits if _is_relevant(question, hit)}
             ids = [hit.unit_id for hit in hits]
-            rr = reciprocal_rank(relevant_ids, ids)
+            relevant = set(resolved.grades)
+
+            recall = recall_at_k(relevant, ids, k)
+            precision = precision_at_k(relevant, ids, k)
+            ndcg = graded_ndcg_at_k(resolved.grades, ids, k)
+            rr = reciprocal_rank(relevant, ids)
             diversity = _diversity(hits[:k])
+            coverage = source_coverage(resolved.document_ids, [hit.document_id for hit in hits], k)
 
             recalls.append(recall)
+            precisions.append(precision)
             ndcgs.append(ndcg)
             rrs.append(rr)
             diversities.append(diversity)
+            coverages.append(coverage)
             question_scores.append(
                 QuestionScore(
                     question_id=question.id,
                     recall=recall,
+                    precision=precision,
                     ndcg=ndcg,
                     reciprocal_rank=rr,
                     diversity=diversity,
+                    source_coverage=coverage,
                     retrieved=tuple(ids),
                 )
             )
@@ -267,9 +262,13 @@ def run_ablation(
             ConfigResult(
                 config=config,
                 recall=mean(recalls),
+                precision=mean(precisions),
                 ndcg=mean(ndcgs),
                 mrr=mean(rrs),
                 diversity=mean(diversities),
+                source_coverage=mean(coverages),
+                recall_ci=bootstrap_ci(recalls),
+                ndcg_ci=bootstrap_ci(ndcgs),
                 questions=tuple(question_scores),
             )
         )
@@ -277,6 +276,7 @@ def run_ablation(
     return AblationReport(
         dataset_name=dataset.name,
         dataset_hash=dataset_hash(dataset),
+        split=dataset.split,
         k=k,
         embedding_model=embedder.model_name,
         reranker_model=reranker.model_name if reranker is not None else None,

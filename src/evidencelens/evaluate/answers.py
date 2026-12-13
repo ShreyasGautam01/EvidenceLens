@@ -1,0 +1,235 @@
+"""Answer-level evaluation: correctness, citation quality, abstention, risk.
+
+Retrieval metrics say whether the right passage was found. These metrics
+say whether the resulting answer was correct, whether its citations point
+at the gold evidence, whether it abstained when it should, and how much
+risk remains at a given answer coverage (selective risk).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from typing import Protocol
+
+from evidencelens.answer import AnswerResult
+from evidencelens.evaluate.dataset import EvalDataset, EvalQuestion
+from evidencelens.evaluate.metrics import mean
+from evidencelens.evaluate.resolution import ResolvedQuestion, resolve_question
+from evidencelens.generate.llm import LLM, Message
+from evidencelens.models.trace import TraceStatus
+from evidencelens.store.database import Database
+
+_JUDGE_PROMPT = (
+    "You grade answers to research questions. Return JSON only: "
+    '{"correctness": 0, "rationale": "..."} where correctness is an integer: '
+    "3 = fully correct and complete, 2 = correct but incomplete, "
+    "1 = partially correct or vague, 0 = wrong, unsupported or evasive. "
+    "Judge against the reference answer and required aspects when provided; "
+    "otherwise judge whether the answer correctly addresses the question."
+)
+
+
+@dataclass(frozen=True)
+class JudgeVerdict:
+    """A judge's grade for one answer."""
+
+    correctness: int
+    rationale: str = ""
+
+
+class AnswerJudge(Protocol):
+    """Anything that can grade an answer."""
+
+    def score(self, question: EvalQuestion, answer: str, *, abstained: bool) -> JudgeVerdict: ...
+
+
+class Answerer(Protocol):
+    """The subset of AnswerService used by evaluation."""
+
+    def answer(self, question: str, *, top_k: int = 8) -> AnswerResult: ...
+
+
+def _parse_verdict(response: str) -> JudgeVerdict:
+    start = response.find("{")
+    end = response.rfind("}")
+    if start == -1 or end <= start:
+        return JudgeVerdict(0, "unparseable judge response")
+    try:
+        payload = json.loads(response[start : end + 1])
+    except json.JSONDecodeError:
+        return JudgeVerdict(0, "unparseable judge response")
+    if not isinstance(payload, dict):
+        return JudgeVerdict(0, "unparseable judge response")
+    raw = payload.get("correctness")
+    score = raw if isinstance(raw, int) and 0 <= raw <= 3 else 0
+    rationale = payload.get("rationale")
+    return JudgeVerdict(score, rationale if isinstance(rationale, str) else "")
+
+
+class LLMJudge:
+    """Grade answers with a language model.
+
+    Unanswerable questions are graded deterministically on abstention: the
+    judge must not reward a confident answer to something the corpus cannot
+    answer.
+    """
+
+    def __init__(self, llm: LLM) -> None:
+        self._llm = llm
+
+    def score(self, question: EvalQuestion, answer: str, *, abstained: bool) -> JudgeVerdict:
+        if not question.answerable:
+            return JudgeVerdict(3 if abstained else 0, "unanswerable question")
+        aspects = "\n".join(f"- {aspect}" for aspect in question.required_aspects) or "(none)"
+        user = (
+            f"Question: {question.question}\n"
+            f"Reference answer: {question.reference_answer or '(none)'}\n"
+            f"Required aspects:\n{aspects}\n"
+            f"Candidate answer: {answer}"
+        )
+        try:
+            response = self._llm.complete(
+                [Message("system", _JUDGE_PROMPT), Message("user", user)],
+                max_tokens=300,
+            )
+        except Exception:
+            return JudgeVerdict(0, "judge failed")
+        return _parse_verdict(response)
+
+
+@dataclass(frozen=True)
+class AnswerScore:
+    """Per-question answer metrics."""
+
+    question_id: str
+    answerable: bool
+    correctness: int
+    citation_precision: float
+    citation_recall: float
+    abstained: bool
+    support_ratio: float | None
+    support_tier: str | None
+    latency_ms: int
+
+
+@dataclass(frozen=True)
+class AnswerReport:
+    """Aggregate answer metrics, including risk at a given coverage."""
+
+    scores: tuple[AnswerScore, ...]
+    mean_correctness: float
+    citation_precision: float
+    citation_recall: float
+    abstention_precision: float
+    abstention_recall: float
+    coverage: float
+    risk: float
+    tier_risk: dict[str, tuple[float, float]]
+
+    def to_markdown(self) -> str:
+        lines = [
+            "# Answer evaluation",
+            "",
+            "| metric | value |",
+            "|---|---|",
+            f"| mean correctness | {self.mean_correctness:.3f} |",
+            f"| citation precision | {self.citation_precision:.3f} |",
+            f"| citation recall | {self.citation_recall:.3f} |",
+            f"| abstention precision | {self.abstention_precision:.3f} |",
+            f"| abstention recall | {self.abstention_recall:.3f} |",
+            f"| coverage | {self.coverage:.3f} |",
+            f"| risk (at coverage) | {self.risk:.3f} |",
+            "",
+            "| support tier | coverage | risk |",
+            "|---|---|---|",
+        ]
+        lines.extend(
+            f"| {tier} | {coverage:.3f} | {risk:.3f} |"
+            for tier, (coverage, risk) in self.tier_risk.items()
+        )
+        return "\n".join(lines) + "\n"
+
+
+def _citation_scores(result: AnswerResult, resolved: ResolvedQuestion) -> tuple[float, float]:
+    evidence_by_id = {item.id: item.unit_id for item in result.evidence}
+    cited_units = [
+        evidence_by_id[citation] for citation in result.citations if citation in evidence_by_id
+    ]
+    total_cited = len(result.citations)
+    relevant_cited = sum(1 for unit in cited_units if unit in resolved.grades)
+    precision = relevant_cited / total_cited if total_cited else 1.0
+    gold = set(resolved.grades)
+    recall = len(set(cited_units) & gold) / len(gold) if gold else 1.0
+    return precision, recall
+
+
+def evaluate_answers(
+    database: Database,
+    dataset: EvalDataset,
+    answerer: Answerer,
+    judge: AnswerJudge,
+    *,
+    top_k: int = 8,
+) -> AnswerReport:
+    """Run the answerer over a dataset and aggregate answer-level metrics."""
+    scores: list[AnswerScore] = []
+    for question in dataset.questions:
+        resolved = resolve_question(database, question)
+        started = time.perf_counter()
+        result = answerer.answer(question.question, top_k=top_k)
+        latency_ms = int((time.perf_counter() - started) * 1000)
+
+        abstained = result.status is TraceStatus.ABSTAINED
+        verdict = judge.score(question, result.answer, abstained=abstained)
+        precision, recall = _citation_scores(result, resolved)
+        verification = result.verification
+        scores.append(
+            AnswerScore(
+                question_id=question.id,
+                answerable=question.answerable,
+                correctness=verdict.correctness,
+                citation_precision=precision,
+                citation_recall=recall,
+                abstained=abstained,
+                support_ratio=verification.support_ratio if verification else None,
+                support_tier=verification.support_tier.value if verification else None,
+                latency_ms=latency_ms,
+            )
+        )
+    return _summarize(scores)
+
+
+def _summarize(scores: list[AnswerScore]) -> AnswerReport:
+    answered = [score for score in scores if not score.abstained]
+    abstained = [score for score in scores if score.abstained]
+    unanswerable = [score for score in scores if not score.answerable]
+    answerable = [score for score in scores if score.answerable]
+    correct_abstentions = [score for score in abstained if not score.answerable]
+    errors = [score for score in answered if score.correctness < 2]
+
+    tiers: dict[str, tuple[float, float]] = {}
+    for tier in ("high", "medium", "low", "none"):
+        tier_scores = [score for score in answered if (score.support_tier or "none") == tier]
+        if not tier_scores:
+            continue
+        tier_errors = sum(1 for score in tier_scores if score.correctness < 2)
+        tiers[tier] = (
+            len(tier_scores) / len(scores) if scores else 0.0,
+            tier_errors / len(tier_scores),
+        )
+
+    return AnswerReport(
+        scores=tuple(scores),
+        # Correctness is averaged over answerable questions only; unanswerable
+        # questions are measured by abstention precision/recall instead.
+        mean_correctness=mean([float(score.correctness) for score in answerable]),
+        citation_precision=mean([score.citation_precision for score in answerable]),
+        citation_recall=mean([score.citation_recall for score in answerable]),
+        abstention_precision=(len(correct_abstentions) / len(abstained) if abstained else 0.0),
+        abstention_recall=(len(correct_abstentions) / len(unanswerable) if unanswerable else 0.0),
+        coverage=len(answered) / len(scores) if scores else 0.0,
+        risk=len(errors) / len(answered) if answered else 0.0,
+        tier_risk=tiers,
+    )

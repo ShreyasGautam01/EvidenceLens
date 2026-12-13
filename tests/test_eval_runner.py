@@ -89,10 +89,15 @@ def test_report_structure_and_metric_ranges(database: Database) -> None:
     assert report.dataset_name == "mini"
     assert len(report.results) == 3
     for result in report.results:
-        assert 0.0 <= result.recall <= 1.0
-        assert 0.0 <= result.ndcg <= 1.0
-        assert 0.0 <= result.mrr <= 1.0
-        assert 0.0 <= result.diversity <= 1.0
+        for value in (
+            result.recall,
+            result.precision,
+            result.ndcg,
+            result.mrr,
+            result.diversity,
+            result.source_coverage,
+        ):
+            assert 0.0 <= value <= 1.0
         assert len(result.questions) == 2
     assert "| config |" in report.to_markdown()
     assert '"results"' in report.to_json()

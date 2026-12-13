@@ -21,7 +21,13 @@ from evidencelens import __version__
 from evidencelens.answer import AnswerService
 from evidencelens.config import Settings, load_settings
 from evidencelens.errors import EvidenceLensError, IngestionError
-from evidencelens.evaluate import DEFAULT_CONFIGS, load_dataset, run_ablation
+from evidencelens.evaluate import (
+    DEFAULT_CONFIGS,
+    LLMJudge,
+    evaluate_answers,
+    load_dataset,
+    run_ablation,
+)
 from evidencelens.generate.cache import CachingLLM
 from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
 from evidencelens.generate.profiles import get_profile
@@ -695,17 +701,23 @@ def eval_run(
     except EvidenceLensError as exc:
         _fail(str(exc))
 
-    table = Table(title=f"Ablation: {report.dataset_name}")
+    table = Table(title=f"Ablation: {report.dataset_name} ({report.split})")
     table.add_column("config")
     table.add_column("recall", justify="right")
+    table.add_column("precision", justify="right")
     table.add_column("nDCG", justify="right")
     table.add_column("MRR", justify="right")
+    table.add_column("diversity", justify="right")
+    table.add_column("source cov.", justify="right")
     for result in report.results:
         table.add_row(
             result.config.name,
             f"{result.recall:.3f}",
+            f"{result.precision:.3f}",
             f"{result.ndcg:.3f}",
             f"{result.mrr:.3f}",
+            f"{result.diversity:.3f}",
+            f"{result.source_coverage:.3f}",
         )
     console.print(table)
 
@@ -717,6 +729,75 @@ def eval_run(
         json_path.write_text(report.to_json(), encoding="utf-8")
         md_path.write_text(report.to_markdown(), encoding="utf-8")
         console.print(f"wrote {json_path} and {md_path}")
+
+
+@eval_app.command("validate")
+def eval_validate(
+    dataset_path: Annotated[Path, typer.Argument(help="Gold dataset JSON file.")],
+) -> None:
+    """Validate a gold dataset file."""
+    try:
+        dataset = load_dataset(dataset_path)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+    console.print(
+        f"valid: {dataset.name} ({dataset.split}, schema v{dataset.schema_version},"
+        f" {len(dataset.questions)} questions)"
+    )
+
+
+@eval_app.command("answers")
+def eval_answers(
+    ctx: typer.Context,
+    dataset_path: Annotated[Path, typer.Argument(help="Gold dataset JSON file.")],
+    top_k: Annotated[int, typer.Option("--top-k", "-k", min=1, max=50)] = 8,
+    verification_mode: Annotated[
+        str, typer.Option("--verification", help="Claim verification: off, basic or strict.")
+    ] = "basic",
+    output: Annotated[
+        Path | None, typer.Option("--output", help="Write a Markdown report.")
+    ] = None,
+) -> None:
+    """Evaluate answers: correctness, citations, abstention and selective risk."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    try:
+        dataset = load_dataset(dataset_path)
+        verification = VerificationMode(verification_mode)
+    except (EvidenceLensError, ValueError) as exc:
+        _fail(str(exc))
+
+    llm = _llm(settings)
+    retriever = HybridRetriever(
+        database,
+        FastEmbedEmbedder(settings.embedding_model),
+        CrossEncoderReranker(settings.reranker_model),
+    )
+    service = AnswerService(database, retriever, llm, verification=verification)
+    try:
+        report = evaluate_answers(database, dataset, service, LLMJudge(llm), top_k=top_k)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+    table = Table(title=f"Answer evaluation: {dataset.name} ({dataset.split})")
+    table.add_column("metric")
+    table.add_column("value", justify="right")
+    table.add_row("mean correctness", f"{report.mean_correctness:.3f}")
+    table.add_row("citation precision", f"{report.citation_precision:.3f}")
+    table.add_row("citation recall", f"{report.citation_recall:.3f}")
+    table.add_row("abstention precision", f"{report.abstention_precision:.3f}")
+    table.add_row("abstention recall", f"{report.abstention_recall:.3f}")
+    table.add_row("coverage", f"{report.coverage:.3f}")
+    table.add_row("risk at coverage", f"{report.risk:.3f}")
+    console.print(table)
+
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(report.to_markdown(), encoding="utf-8")
+        console.print(f"wrote {output}")
 
 
 @app.command()

@@ -136,3 +136,22 @@ def test_eval_run_lexical_config(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     assert "lexical" in result.output
+
+
+def test_eval_validate(tmp_path: Path) -> None:
+    dataset = tmp_path / "questions.json"
+    dataset.write_text(
+        '{"schema_version": 2, "name": "mini", "questions": [{"id": "q1",'
+        ' "question": "How?", "expected_phrases": ["answer"]}]}',
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["eval", "validate", str(dataset)])
+    assert result.exit_code == 0, result.output
+    assert "valid" in result.output
+
+
+def test_eval_validate_rejects_bad_dataset(tmp_path: Path) -> None:
+    dataset = tmp_path / "bad.json"
+    dataset.write_text('{"name": "x", "questions": []}', encoding="utf-8")
+    result = runner.invoke(app, ["eval", "validate", str(dataset)])
+    assert result.exit_code == 1

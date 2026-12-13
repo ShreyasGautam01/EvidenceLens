@@ -64,6 +64,8 @@ evidencelens ask QUESTION      # grounded, cited answer (--planner, --no-mmr, --
 evidencelens trace list        # recent query traces
 evidencelens trace show ID     # every stage of one trace
 evidencelens eval run DATASET  # retrieval ablation with reproducible reports
+evidencelens eval validate D  # validate a gold dataset
+evidencelens eval answers D   # answer correctness, citations, abstention, risk
 evidencelens serve            # local API + trace inspector at http://127.0.0.1:8000
 ```
 
@@ -138,5 +140,6 @@ CI runs the same checks on every push to `main` and on pull requests.
 
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
+- [Evaluation](docs/evaluation.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Examples](examples/README.md)
