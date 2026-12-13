@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evidencelens"
+description = "Local-first, evidence-centric research intelligence over private document collections."
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+authors = [{ name = "EvidenceLens contributors" }]
+keywords = ["rag", "retrieval", "evidence", "research", "knowledge-intelligence"]
+dynamic = ["version"]
+dependencies = [
+    "pydantic>=2.8",
+    "pydantic-settings>=2.4",
+    "typer>=0.12",
+    "rich>=13.9",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.11",
+    "pre-commit>=3.8",
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+evidencelens = "evidencelens.cli:main"
+
+[tool.hatch.version]
+path = "src/evidencelens/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/evidencelens"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["evidencelens"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+show_error_codes = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: tests that take a long time",
+    "integration: tests requiring external services",
+]
+
+[tool.coverage.run]
+source = ["evidencelens"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]

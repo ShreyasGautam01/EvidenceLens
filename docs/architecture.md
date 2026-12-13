@@ -1,0 +1,79 @@
+# Architecture
+
+EvidenceLens is a local-first, evidence-centric knowledge intelligence system over
+private document collections. This document describes the architecture that the
+milestones build towards; M0 implements the foundation.
+
+## Design goals
+
+- Answers grounded in retrieved evidence, with claim-level citations.
+- Full inspectability: every query persists what was retrieved, selected and verified.
+- Local-first storage; pluggable LLM providers.
+- Evaluation-driven adoption of RAG techniques.
+
+## Layered design
+
+```
+CLI / FastAPI
+   └── services: ingest · index · retrieve · reason · generate · verify · evaluate
+         └── ports: Parser · Embedder · Reranker · LLM · VectorIndex · Store
+               └── adapters: pypdf/pdfplumber · sentence-transformers · cross-encoder
+                             · OpenAI-compatible/Anthropic/Ollama · NumPy/FAISS · SQLite
+```
+
+Services depend on narrow ports; adapters are replaceable. This keeps model choices
+experimental rather than architectural.
+
+## Data model
+
+```
+Collection → Document → Section (tree) → Unit (retrievable leaf, char span)
+Query → QueryTrace → Stage → Evidence → Answer → Claim → Citation → Unit(span)
+```
+
+- **Document**: one source file, content-hashed for idempotent re-ingestion.
+- **Section**: heading-tree node with a path/breadcrumb and page range.
+- **Unit**: the retrieval leaf. Small enough to embed precisely, linked to its parent
+  section so context can be expanded at generation time. Every unit keeps an exact
+  character span into the normalized source text, so citations are substrings, never
+  regenerated quotes.
+- **QueryTrace**: the persisted record of one question: plan, stages, timings,
+  candidates, reranking, selected evidence, claims, verification verdicts and answer.
+
+## Storage
+
+A single SQLite database is the source of truth:
+
+- relational tables for the document tree, traces and embeddings,
+- **FTS5** for lexical (BM25) retrieval over units,
+- embeddings as blobs for in-process vector search.
+
+Exact NumPy vector search is the baseline; ANN indexes (FAISS/sqlite-vec) are an
+optimization added only when a corpus size study justifies them, measured against the
+exact baseline.
+
+## Retrieval pipeline (target)
+
+1. **Query understanding** - classify the question (lookup, multi-hop, comparative,
+   aggregative, follow-up, unanswerable) and build a retrieval plan.
+2. **Candidate generation** - hybrid retrieval: BM25 + dense embeddings, fused with
+   Reciprocal Rank Fusion, with metadata filters.
+3. **Reranking** - cross-encoder on the fused top-N, then diversity (MMR).
+4. **Context assembly** - budgeted, de-duplicated, source-grouped evidence with stable
+   evidence ids and exact spans.
+5. **Grounded generation** - answer with mandatory `[E#]` citations.
+6. **Verification** - split into atomic claims, check entailment against cited
+   evidence, drop or regenerate unsupported claims, abstain when support is
+   insufficient.
+
+Advanced strategies (query decomposition, iterative retrieval, comparative and
+aggregative routes, hierarchical summaries) are introduced per milestone and kept only
+if ablations show improvement.
+
+## Extensibility points
+
+- Parsers for PDF, Markdown, text, HTML, DOCX.
+- Embedding and reranking models.
+- LLM providers via an OpenAI-compatible interface.
+- Vector index implementations.
+- Evaluation datasets and metric suites.

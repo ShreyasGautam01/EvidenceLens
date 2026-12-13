@@ -1,0 +1,100 @@
+# EvidenceLens
+
+Local-first, evidence-centric research intelligence over private document collections.
+
+EvidenceLens turns a set of documents into an interrogable knowledge environment where
+every answer is traceable to the evidence it was built from. It is not a RAG chatbot:
+retrieval, evidence selection, grounding and verification are first-class, inspectable
+stages, and each of them is measured rather than assumed.
+
+## Principles
+
+1. **Evidence over fluency** - every claim is cited or explicitly marked uncertain.
+2. **Inspectability by default** - each query produces a trace of what happened and why.
+3. **Local-first and private** - documents and indexes stay on disk; only configured
+   LLM calls leave the machine.
+4. **Evaluation-driven** - a retrieval or reasoning component is adopted only when an
+   ablation shows it earns its complexity.
+5. **Incremental** - corpora grow; indexing is deterministic and idempotent.
+
+## Status
+
+Milestone **M0 - Foundation** is implemented: project scaffold, configuration, domain
+models, SQLite store with versioned migrations and an FTS5 index, CLI skeleton, CI and
+tests. Ingestion, retrieval and grounded generation follow in M1-M8
+(see [docs/roadmap.md](docs/roadmap.md)).
+
+## Requirements
+
+- Python 3.12 (managed by [uv](https://docs.astral.sh/uv/))
+- No external services for the foundation; generation later needs an
+  OpenAI-compatible LLM endpoint (local or hosted)
+
+## Quickstart
+
+```powershell
+uv sync
+uv run evidencelens doctor
+uv run evidencelens db init
+uv run evidencelens db status
+```
+
+`doctor` checks the Python version, SQLite/FTS5 support, data-directory writability,
+database schema state and configured models without mutating anything.
+
+## CLI
+
+```
+evidencelens version           # print the version
+evidencelens doctor            # environment and configuration diagnostics
+evidencelens db init           # create the data directory and apply migrations
+evidencelens db status         # show the current schema version
+```
+
+Global options (before the command): `--data-dir PATH`, `--log-level LEVEL`,
+`--json-logs`.
+
+## Configuration
+
+Settings are read with the following precedence (highest first):
+
+1. explicit arguments,
+2. environment variables (`EVIDENCELENS_*`),
+3. `.env`,
+4. `evidencelens.toml`,
+5. defaults.
+
+See [.env.example](.env.example) and [evidencelens.example.toml](evidencelens.example.toml).
+API keys are never logged, persisted or committed.
+
+## Project layout
+
+```
+src/evidencelens/
+  cli.py            command-line interface
+  config.py         settings and precedence rules
+  errors.py         exception hierarchy
+  logging.py        human and JSON log output
+  models/           domain models (document tree, query traces)
+  store/            SQLite lifecycle, migrations, FTS5 index
+  utils/            hashing and deterministic ids
+tests/              unit and integration tests
+docs/               architecture and roadmap
+```
+
+## Development
+
+```powershell
+uv sync
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest --cov
+```
+
+CI runs the same checks on every push to `main` and on pull requests.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Roadmap](docs/roadmap.md)
