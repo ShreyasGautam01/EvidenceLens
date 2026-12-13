@@ -20,6 +20,7 @@ import numpy as np
 from evidencelens.errors import RetrievalError
 from evidencelens.index.embedding import Embedder
 from evidencelens.index.generations import active_generation
+from evidencelens.index.vector_index import ExactNumpyIndex
 from evidencelens.store.database import Database
 
 _TOKEN = re.compile(r"[A-Za-z0-9_]+")
@@ -124,11 +125,23 @@ def search_dense(
             (active.id, collection_id, collection_id),
         ).fetchall()
 
-    scored: list[tuple[float, sqlite3.Row]] = []
+    rows_by_id: dict[str, sqlite3.Row] = {}
+    ids: list[str] = []
+    vectors: list[np.ndarray] = []
     for row in rows:
         vector = np.frombuffer(row["embedding"], dtype=np.float32)
         if vector.shape != query_vector.shape:
             continue
-        scored.append((float(np.dot(vector, query_vector)), row))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return [_hit(row, score) for score, row in scored[:limit]]
+        unit_id = str(row["id"])
+        ids.append(unit_id)
+        vectors.append(vector)
+        rows_by_id[unit_id] = row
+
+    if not ids:
+        return []
+
+    index = ExactNumpyIndex()
+    index.add(ids, np.vstack(vectors))
+    return [
+        _hit(rows_by_id[unit_id], score) for unit_id, score in index.search(query_vector, limit)
+    ]

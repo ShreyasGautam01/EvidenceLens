@@ -29,15 +29,17 @@ topic splitting, MMR diversity, claim-level verification with confidence and abs
 policies, a reproducible retrieval-ablation harness, a local FastAPI service with a
 trace-inspector UI, an opt-in LLM cache, and documented benchmarks.
 
-Post-release hardening (**R1-R5**) is also complete: provider capability profiles,
+Post-release hardening (**R1-R6**) is also complete: provider capability profiles,
 citation-scoped verification with support tiers, generation-safe embedding indexes,
 collection scoping, atomic checksummed migrations, untrusted-evidence prompt
 boundaries, evaluation schema v2 with stable quote labels and graded metrics with
 bootstrap CIs, answer/abstention/selective-risk reporting, precise page provenance,
 persisted blocks with table/code units, selective context expansion, explicit token
 accounting, dependent multi-hop retrieval, map-reduce synthesis for aggregative
-questions, conversation state with follow-up rewriting, and comparative plans that
-keep the original question and shared criteria. See [docs/roadmap.md](docs/roadmap.md).
+questions, conversation state with follow-up rewriting, comparative plans that keep
+the original question and shared criteria, real PDF fixtures, honest format support,
+optional API bearer-token protection, a trace reproducibility manifest, a vector-index
+port and a documented scaling study. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Requirements
 
@@ -77,6 +79,9 @@ evidencelens eval validate D  # validate a gold dataset
 evidencelens eval answers D   # answer correctness, citations, abstention, risk
 evidencelens serve            # local API + trace inspector at http://127.0.0.1:8000
 ```
+
+`serve --host 0.0.0.0` requires `--token` (or `EVIDENCELENS_API_TOKEN`); the API then
+requires `Authorization: Bearer <token>`. The inspector UI has a field for it.
 
 `ask` verifies its own claims by default (`--verification basic`). Use
 `--verification strict` to abstain when claims are unsupported or contradicted, or

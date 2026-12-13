@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -36,12 +36,17 @@ class TraceRecorder:
         self._database = database
         self._question = question
         self._stages: list[StageRecord] = []
+        self._manifest: dict[str, Any] | None = None
         self._started = time.perf_counter()
         self._trace_id = f"trc_{uuid.uuid4().hex[:24]}"
 
     @property
     def trace_id(self) -> str:
         return self._trace_id
+
+    def set_manifest(self, manifest: Mapping[str, Any]) -> None:
+        """Attach a reproducibility manifest; it is stored as the first stage."""
+        self._manifest = dict(manifest)
 
     @contextmanager
     def stage(self, name: str) -> Iterator[dict[str, Any]]:
@@ -67,11 +72,14 @@ class TraceRecorder:
     ) -> str:
         """Persist the trace and return its id."""
         duration_ms = int((time.perf_counter() - self._started) * 1000)
+        stages = list(self._stages)
+        if self._manifest is not None:
+            stages.insert(0, StageRecord(name="manifest", duration_ms=0.0, data=self._manifest))
         trace = QueryTrace(
             id=self._trace_id,
             question=self._question,
             status=status,
-            stages=list(self._stages),
+            stages=stages,
             answer=answer,
         )
         with self._database.session() as conn:

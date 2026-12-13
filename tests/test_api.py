@@ -101,7 +101,9 @@ def test_ask_records_a_trace(client: TestClient) -> None:
 
     trace = client.get(f"/api/traces/{body['trace_id'][:12]}")
     assert trace.status_code == 200
-    assert trace.json()["stages"][0]["name"] == "plan"
+    stages = trace.json()["stages"]
+    assert stages[0]["name"] == "manifest"
+    assert stages[1]["name"] == "plan"
 
     listing = client.get("/api/traces")
     assert listing.status_code == 200
@@ -146,3 +148,14 @@ def test_ask_without_llm_returns_400(tmp_path: Path) -> None:
     response = client.post("/api/ask", json={"question": "anything"})
     assert response.status_code == 400
     assert "no LLM configured" in response.json()["detail"]
+
+
+def test_api_token_is_enforced(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "data")
+    Database(settings.database_path).initialize()
+    client = TestClient(create_app(settings, api_token="secret"))
+
+    assert client.get("/api/health").status_code == 401
+    assert client.get("/api/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/health", headers={"Authorization": "Bearer secret"}).status_code == 200
+    assert client.get("/").status_code == 200

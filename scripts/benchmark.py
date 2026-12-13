@@ -114,10 +114,15 @@ def main() -> None:
 
         lexical_ms: list[float] = []
         dense_ms: list[float] = []
+        embedding_ms: list[float] = []
         for query in queries:
             started = time.perf_counter()
             search_lexical(database, query, limit=10)
             lexical_ms.append((time.perf_counter() - started) * 1000)
+
+            started = time.perf_counter()
+            embedder.embed([query])
+            embedding_ms.append((time.perf_counter() - started) * 1000)
 
             started = time.perf_counter()
             search_dense(database, embedder, query, limit=10)
@@ -131,7 +136,11 @@ def main() -> None:
             f"  p95 {percentile(lexical_ms, 0.95):.1f} ms"
         )
         print(
-            f"dense search:   p50 {statistics.median(dense_ms):.1f} ms"
+            f"query embedding: p50 {statistics.median(embedding_ms):.1f} ms"
+            f"  p95 {percentile(embedding_ms, 0.95):.1f} ms"
+        )
+        print(
+            f"dense search (incl. embedding): p50 {statistics.median(dense_ms):.1f} ms"
             f"  p95 {percentile(dense_ms, 0.95):.1f} ms"
         )
 

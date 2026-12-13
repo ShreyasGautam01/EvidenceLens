@@ -29,4 +29,4 @@ Driven by an external architecture review. Work is gated on measured evidence.
 | R3 Evidence quality | page maps, persisted blocks and table units, selective expansion, reranker context, token accounting | complete |
 | R4 Query reasoning | dependent multi-hop, aggregative map-reduce, conversation state, comparative criteria | complete |
 | R5 Document intelligence | committed PDF fixtures, layout improvements, format honesty | complete |
-| R6 Product/ops | API safeguards, trace manifest, scaling study and ANN port | planned |
+| R6 Product/ops | API safeguards, trace manifest, scaling study and ANN port | complete |

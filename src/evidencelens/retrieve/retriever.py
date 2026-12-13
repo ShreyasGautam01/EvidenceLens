@@ -40,6 +40,14 @@ class HybridRetriever:
         self._rrf_k = rrf_k
         self._rerank_include_breadcrumb = rerank_include_breadcrumb
 
+    @property
+    def embedding_model(self) -> str:
+        return self._embedder.model_name
+
+    @property
+    def reranker_model(self) -> str | None:
+        return self._reranker.model_name if self._reranker is not None else None
+
     def retrieve(
         self,
         query: str,

@@ -75,6 +75,7 @@ def test_answers_with_citations_and_full_trace(database: Database) -> None:
     trace = load_trace(database, result.trace_id)
     assert trace is not None
     assert [stage.name for stage in trace.stages] == [
+        "manifest",
         "plan",
         "retrieval",
         "expansion",
@@ -83,6 +84,11 @@ def test_answers_with_citations_and_full_trace(database: Database) -> None:
         "citation_check",
     ]
     assert trace.answer == "Hybrid retrieval fuses signals [E1]."
+    manifest = trace.stages[0].data
+    assert manifest["trace_schema"] == 1
+    assert manifest["llm_model"] == "test/scripted"
+    assert manifest["index_generation"] is not None
+    assert manifest["prompt_version"] == "1"
 
 
 def test_comparative_question_searches_both_topics(database: Database) -> None:
@@ -94,12 +100,12 @@ def test_comparative_question_searches_both_topics(database: Database) -> None:
     assert result.status.value == "succeeded"
     trace = load_trace(database, result.trace_id)
     assert trace is not None
-    plan = trace.stages[0]
+    plan = trace.stages[1]
     assert plan.data["type"] == "comparative"
     assert plan.data["sub_queries"][0] == "compare hybrid retrieval and reranking"
     assert "hybrid retrieval" in plan.data["sub_queries"]
     assert "reranking" in plan.data["sub_queries"]
-    retrieval = trace.stages[1]
+    retrieval = trace.stages[2]
     assert len(retrieval.data["sub_queries"]) == 3
     assert retrieval.data["mmr"] is True
 
@@ -230,7 +236,7 @@ def test_multi_hop_question_uses_hop_strategy(database: Database) -> None:
     )
     trace = load_trace(database, result.trace_id)
     assert trace is not None
-    retrieval = trace.stages[1]
+    retrieval = trace.stages[2]
     assert retrieval.data["strategy"] == "multi_hop"
 
 
@@ -258,7 +264,7 @@ def test_conversation_rewrites_follow_up(database: Database) -> None:
 
     trace = load_trace(database, second.trace_id)
     assert trace is not None
-    plan = trace.stages[0]
+    plan = trace.stages[1]
     assert plan.data["effective_question"].startswith("what about the second one?")
     assert "Previous question: What does hybrid retrieval do?" in plan.data["effective_question"]
 

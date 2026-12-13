@@ -839,15 +839,25 @@ def serve(
     ctx: typer.Context,
     host: Annotated[str, typer.Option("--host", help="Bind address.")] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8000,
+    token: Annotated[
+        str | None,
+        typer.Option(
+            "--token",
+            envvar="EVIDENCELENS_API_TOKEN",
+            help="Require a bearer token for API requests.",
+        ),
+    ] = None,
 ) -> None:
     """Run the local API and trace-inspector UI."""
     settings = _settings(ctx)
+    if host not in {"127.0.0.1", "localhost", "::1"} and not token:
+        _fail("refusing to bind a non-loopback address without --token")
 
     import uvicorn
 
     from evidencelens.api import create_app
 
-    uvicorn.run(create_app(settings), host=host, port=port)
+    uvicorn.run(create_app(settings, api_token=token), host=host, port=port)
 
 
 @db_app.command("init")

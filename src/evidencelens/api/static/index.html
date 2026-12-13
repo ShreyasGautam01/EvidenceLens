@@ -27,6 +27,8 @@
     }
     header h1 { font-size: 20px; margin: 0; letter-spacing: .4px; }
     header .muted { color: var(--muted); font-size: 13px; }
+    header .token { margin-left: auto; color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+    header .token input { width: 150px; padding: 4px 8px; }
     main {
       display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
       gap: 20px; padding: 22px 28px 48px; max-width: 1500px; margin: 0 auto;
@@ -80,6 +82,7 @@
   <header>
     <h1>EvidenceLens</h1>
     <span class="muted" id="health">checking…</span>
+    <label class="token">API token <input id="api-token" type="password" autocomplete="off" placeholder="optional"></label>
   </header>
   <main>
     <div style="display:flex; flex-direction:column; gap:20px; min-width:0;">
@@ -131,11 +134,15 @@
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
     }[ch]));
 
+  const storedToken = () => sessionStorage.getItem("evidencelens-token") || "";
+
   async function api(path, options = {}) {
-    const response = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
-      ...options,
-    });
+    const token = storedToken();
+    const headers = {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+    const response = await fetch(path, { headers, ...options });
     const text = await response.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -262,6 +269,11 @@
   }
 
   $("ask").addEventListener("click", ask);
+  const tokenInput = $("api-token");
+  tokenInput.value = storedToken();
+  tokenInput.addEventListener("input", () =>
+    sessionStorage.setItem("evidencelens-token", tokenInput.value)
+  );
   loadHealth();
   loadDocuments();
   loadTraces();

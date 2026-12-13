@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from evidencelens import __version__
 from evidencelens.errors import ConversationError
 from evidencelens.generate.aggregate import AggregativeSynthesizer
 from evidencelens.generate.citations import parse_citations, unknown_citations
@@ -11,6 +12,7 @@ from evidencelens.generate.context import Evidence, assemble_evidence, evidence_
 from evidencelens.generate.llm import LLM
 from evidencelens.generate.prompts import build_messages
 from evidencelens.generate.tokens import ApproximateTokenCounter, TokenCounter
+from evidencelens.index.generations import active_generation
 from evidencelens.models.trace import TraceStatus
 from evidencelens.reason.conversation import (
     ConversationStore,
@@ -101,6 +103,31 @@ class AnswerService:
         self._context_budget = context_budget_tokens
         self._candidate_k = candidate_k
 
+    def _manifest(self) -> dict[str, object]:
+        """Reproducibility manifest recorded at the start of every trace."""
+        with self._database.session() as conn:
+            generation = active_generation(conn)
+        return {
+            "trace_schema": 1,
+            "package_version": __version__,
+            "llm_model": self._llm.model_name,
+            "embedding_model": self._retriever.embedding_model,
+            "reranker_model": self._retriever.reranker_model,
+            "index_generation": generation.id if generation is not None else None,
+            "index_config_hash": generation.config_hash if generation is not None else None,
+            "planner": type(self._planner).__name__,
+            "verification": self._verification.value,
+            "mmr": self._use_mmr,
+            "expansion": self._expand_context,
+            "multi_hop": self._multi_hop,
+            "max_hops": self._max_hops,
+            "map_reduce": self._map_reduce,
+            "token_counter": self._token_counter.name,
+            "context_budget": self._context_budget,
+            "candidate_k": self._candidate_k,
+            "prompt_version": "1",
+        }
+
     def answer(
         self,
         question: str,
@@ -114,6 +141,7 @@ class AnswerService:
         conversation: ConversationStore | None = None
         effective_question = question
         try:
+            recorder.set_manifest(self._manifest())
             if conversation_id is not None:
                 conversation = ConversationStore(self._database)
                 if not conversation.exists(conversation_id):

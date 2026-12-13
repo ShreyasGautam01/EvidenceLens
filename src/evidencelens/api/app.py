@@ -6,10 +6,13 @@ their own embedder, reranker and LLM without touching global state.
 
 from __future__ import annotations
 
+import secrets
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from evidencelens import __version__
@@ -69,8 +72,13 @@ def create_app(
     embedder: Embedder | None = None,
     reranker: Reranker | None = None,
     llm: LLM | None = None,
+    api_token: str | None = None,
 ) -> FastAPI:
-    """Build the EvidenceLens HTTP application."""
+    """Build the EvidenceLens HTTP application.
+
+    ``api_token`` protects ``/api`` routes with a bearer token; the static UI
+    remains servable so it can ask for the token.
+    """
     resolved = settings if settings is not None else load_settings()
     database = Database(resolved.database_path)
 
@@ -84,6 +92,16 @@ def create_app(
         reranker if reranker is not None else CrossEncoderReranker(resolved.reranker_model)
     )
     app.state.llm = llm if llm is not None else _default_llm(resolved)
+
+    @app.middleware("http")
+    async def require_token(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if api_token is not None and request.url.path.startswith("/api"):
+            header = request.headers.get("authorization", "")
+            if not secrets.compare_digest(header, f"Bearer {api_token}"):
+                return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        return await call_next(request)
 
     def require_database(request: Request) -> Database:
         db: Database = request.app.state.database
