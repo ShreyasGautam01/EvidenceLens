@@ -19,14 +19,14 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation**, **M1 - Ingestion**, **M2 - Indexing** and
-**M3 - Baseline QA** are implemented: project scaffold, configuration, domain models,
-SQLite store with versioned migrations and an FTS5 index, CLI, CI, structure-aware
-ingestion for PDF, Markdown and plain text, retrieval units with local embeddings,
-BM25 and exact vector search, hybrid retrieval with RRF and cross-encoder reranking,
-budgeted evidence assembly, grounded generation with citations, and persisted query
-traces. Advanced retrieval and verification follow in M4-M8
-(see [docs/roadmap.md](docs/roadmap.md)).
+Milestones **M0 - Foundation** through **M4 - Advanced Retrieval** are implemented:
+project scaffold, configuration, domain models, SQLite store with versioned migrations
+and an FTS5 index, CLI, CI, structure-aware ingestion for PDF, Markdown and plain text,
+retrieval units with local embeddings, BM25 and exact vector search, hybrid retrieval
+with RRF and cross-encoder reranking, budgeted evidence assembly, grounded generation
+with citations, persisted query traces, query classification and planning, multi-query
+retrieval, comparative topic splitting and MMR diversity. Evidence verification
+follows in M5-M8 (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
 
@@ -58,7 +58,7 @@ evidencelens docs list         # list ingested documents
 evidencelens docs show ID      # show a document's section tree
 evidencelens index [ID...]     # chunk + embed documents (--no-embeddings for lexical only)
 evidencelens search QUERY      # search units (--mode lexical|dense, --limit N)
-evidencelens ask QUESTION      # grounded, cited answer with a recorded trace
+evidencelens ask QUESTION      # grounded, cited answer (--planner heuristic|llm, --no-mmr)
 evidencelens trace list        # recent query traces
 evidencelens trace show ID     # every stage of one trace
 ```
@@ -97,7 +97,8 @@ src/evidencelens/
   logging.py        human and JSON log output
   ingest/           parsers, normalization, section trees, ingestion service
   index/            chunking, embeddings, indexing service, lexical/dense search
-  retrieve/         hybrid retrieval, RRF fusion, cross-encoder reranking
+  retrieve/         hybrid retrieval, RRF fusion, MMR diversity, reranking
+  reason/           query classification and planning
   generate/         LLM port, evidence context, prompts, citations
   answer.py         end-to-end answer orchestration
   tracing.py        persisted, stage-by-stage query traces

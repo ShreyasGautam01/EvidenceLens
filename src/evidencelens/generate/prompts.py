@@ -15,6 +15,22 @@ SYSTEM_PROMPT = (
     "guessing."
 )
 
+_TASK_INSTRUCTIONS = {
+    "lookup": "Answer the question directly, citing each claim as [E#].",
+    "comparative": (
+        "Compare the sources. State what agrees, what differs, and which evidence "
+        "supports each side. Cite every side as [E#]."
+    ),
+    "multi_hop": (
+        "Combine the evidence step by step to answer the full question. Cite each step as [E#]."
+    ),
+    "aggregative": (
+        "Synthesize across the evidence. Identify shared themes, disagreements, "
+        "gaps and open questions. Cite representative evidence as [E#]."
+    ),
+    "follow_up": "Use the evidence to answer the follow-up question. Cite each claim as [E#].",
+}
+
 
 def format_evidence(evidence: Sequence[Evidence]) -> str:
     """Render evidence blocks with ids, locations and exact text."""
@@ -33,12 +49,15 @@ def format_evidence(evidence: Sequence[Evidence]) -> str:
     return "\n".join(lines).rstrip()
 
 
-def build_messages(question: str, evidence: Sequence[Evidence]) -> list[Message]:
+def build_messages(
+    question: str, evidence: Sequence[Evidence], *, task: str = "lookup"
+) -> list[Message]:
     """System + user messages for one grounded answer."""
+    instruction = _TASK_INSTRUCTIONS.get(task, _TASK_INSTRUCTIONS["lookup"])
     user = (
         f"Question: {question}\n\n"
         f"Evidence:\n{format_evidence(evidence)}\n\n"
-        "Answer the question using only the evidence above, citing claims as [E#]."
+        f"{instruction} Use only the evidence above."
     )
     return [
         Message(role="system", content=SYSTEM_PROMPT),

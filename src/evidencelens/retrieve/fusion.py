@@ -64,3 +64,28 @@ def fuse_hits(rankings: Mapping[str, Sequence[SearchHit]], *, k: int = 60) -> li
     ]
     fused.sort(key=lambda unit: unit.fused_score, reverse=True)
     return fused
+
+
+def merge_units(groups: Sequence[Sequence[RetrievedUnit]]) -> list[RetrievedUnit]:
+    """Interleave ranked groups, keeping the best-scoring occurrence per unit.
+
+    Round-robin interleaving keeps evidence from each sub-query represented
+    instead of letting one query monopolize the context.
+    """
+    if not groups:
+        return []
+    merged: dict[str, RetrievedUnit] = {}
+    order: list[str] = []
+    longest = max((len(group) for group in groups), default=0)
+    for position in range(longest):
+        for group in groups:
+            if position >= len(group):
+                continue
+            unit = group[position]
+            existing = merged.get(unit.unit_id)
+            if existing is None:
+                merged[unit.unit_id] = unit
+                order.append(unit.unit_id)
+            elif unit.score > existing.score:
+                merged[unit.unit_id] = unit
+    return [merged[unit_id] for unit_id in order]

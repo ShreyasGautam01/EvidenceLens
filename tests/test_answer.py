@@ -67,12 +67,30 @@ def test_answers_with_citations_and_full_trace(database: Database) -> None:
     trace = load_trace(database, result.trace_id)
     assert trace is not None
     assert [stage.name for stage in trace.stages] == [
+        "plan",
         "retrieval",
         "context",
         "generation",
         "citation_check",
     ]
     assert trace.answer == "Hybrid retrieval fuses signals [E1]."
+
+
+def test_comparative_question_searches_both_topics(database: Database) -> None:
+    llm = ScriptedLLM(
+        ["Hybrid retrieval fuses signals [E1], while reranking improves precision [E2]."]
+    )
+    result = _service(database, llm).answer("compare hybrid retrieval and reranking", top_k=4)
+
+    assert result.status.value == "succeeded"
+    trace = load_trace(database, result.trace_id)
+    assert trace is not None
+    plan = trace.stages[0]
+    assert plan.data["type"] == "comparative"
+    assert plan.data["sub_queries"] == ["hybrid retrieval", "reranking"]
+    retrieval = trace.stages[1]
+    assert len(retrieval.data["sub_queries"]) == 2
+    assert retrieval.data["mmr"] is True
 
 
 def test_abstains_without_evidence_and_skips_llm(tmp_path: Path) -> None:

@@ -24,6 +24,7 @@ from evidencelens.generate.llm import OpenAICompatibleLLM
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
+from evidencelens.reason import HeuristicPlanner, LLMPlanner, QueryPlanner
 from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
@@ -350,6 +351,12 @@ def ask(
     context_budget: Annotated[
         int, typer.Option("--context-budget", min=256, help="Evidence token budget.")
     ] = 3000,
+    planner_mode: Annotated[
+        str, typer.Option("--planner", help="Query planner: heuristic or llm.")
+    ] = "heuristic",
+    no_mmr: Annotated[
+        bool, typer.Option("--no-mmr", help="Disable MMR diversity selection.")
+    ] = False,
 ) -> None:
     """Answer a question with citations and a recorded trace."""
     settings = _settings(ctx)
@@ -358,12 +365,27 @@ def ask(
         _fail("database not initialised; run 'evidencelens db init'")
 
     llm = _llm(settings)
+    planner: QueryPlanner
+    if planner_mode == "heuristic":
+        planner = HeuristicPlanner()
+    elif planner_mode == "llm":
+        planner = LLMPlanner(llm)
+    else:
+        _fail("planner must be 'heuristic' or 'llm'")
+
     retriever = HybridRetriever(
         database,
         FastEmbedEmbedder(settings.embedding_model),
         None if no_rerank else CrossEncoderReranker(settings.reranker_model),
     )
-    service = AnswerService(database, retriever, llm, context_budget_tokens=context_budget)
+    service = AnswerService(
+        database,
+        retriever,
+        llm,
+        planner=planner,
+        use_mmr=not no_mmr,
+        context_budget_tokens=context_budget,
+    )
     try:
         result = service.answer(question, top_k=top_k)
     except EvidenceLensError as exc:
