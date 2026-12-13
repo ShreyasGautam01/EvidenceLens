@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     # Indexing and retrieval defaults: starting points to be tuned by
     # ablation, not assumed optima.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
-    reranker_model: str = "BAAI/bge-reranker-base"
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     chunk_target_tokens: int = Field(default=320, ge=64, le=2048)
     retrieval_candidates: int = Field(default=50, ge=5, le=500)
 

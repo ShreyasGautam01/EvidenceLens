@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import platform
 import sqlite3
 import sys
@@ -12,16 +13,21 @@ from typing import Annotated, Never
 import typer
 from rich.console import Console
 from rich.markup import escape
+from rich.panel import Panel
 from rich.table import Table
 
 from evidencelens import __version__
+from evidencelens.answer import AnswerService
 from evidencelens.config import Settings, load_settings
 from evidencelens.errors import EvidenceLensError, IngestionError
+from evidencelens.generate.llm import OpenAICompatibleLLM
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
+from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
+from evidencelens.tracing import find_trace_ids, list_traces, load_trace
 
 app = typer.Typer(
     name="evidencelens",
@@ -33,6 +39,8 @@ db_app = typer.Typer(help="Database lifecycle commands.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
 docs_app = typer.Typer(help="Inspect ingested documents.", no_args_is_help=True)
 app.add_typer(docs_app, name="docs")
+trace_app = typer.Typer(help="Inspect recorded query traces.", no_args_is_help=True)
+app.add_typer(trace_app, name="trace")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -63,6 +71,19 @@ def _resolve_document_ids(database: Database, prefixes: list[str]) -> list[str]:
                 _fail(f"ambiguous document id prefix: {prefix}")
             resolved.append(str(rows[0]["id"]))
     return resolved
+
+
+def _llm(settings: Settings) -> OpenAICompatibleLLM:
+    if settings.llm_api_key is None and settings.llm_base_url is None:
+        _fail(
+            "no LLM configured; set EVIDENCELENS_LLM_API_KEY"
+            " (or EVIDENCELENS_LLM_BASE_URL for a local server)"
+        )
+    return OpenAICompatibleLLM(
+        model=settings.llm_model,
+        base_url=settings.llm_base_url or "https://api.openai.com/v1",
+        api_key=settings.llm_api_key,
+    )
 
 
 def _fts5_available() -> bool:
@@ -315,6 +336,57 @@ def search(
     console.print(table)
 
 
+@app.command()
+def ask(
+    ctx: typer.Context,
+    question: Annotated[str, typer.Argument(help="Question to answer from the corpus.")],
+    top_k: Annotated[int, typer.Option("--top-k", "-k", min=1, max=50)] = 8,
+    no_rerank: Annotated[
+        bool, typer.Option("--no-rerank", help="Skip cross-encoder reranking.")
+    ] = False,
+    show_evidence: Annotated[
+        bool, typer.Option("--show-evidence", help="Print the selected evidence.")
+    ] = False,
+    context_budget: Annotated[
+        int, typer.Option("--context-budget", min=256, help="Evidence token budget.")
+    ] = 3000,
+) -> None:
+    """Answer a question with citations and a recorded trace."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    llm = _llm(settings)
+    retriever = HybridRetriever(
+        database,
+        FastEmbedEmbedder(settings.embedding_model),
+        None if no_rerank else CrossEncoderReranker(settings.reranker_model),
+    )
+    service = AnswerService(database, retriever, llm, context_budget_tokens=context_budget)
+    try:
+        result = service.answer(question, top_k=top_k)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+    console.print(result.answer)
+    if show_evidence and result.evidence:
+        table = Table(title="Evidence")
+        table.add_column("id")
+        table.add_column("score", justify="right")
+        table.add_column("breadcrumb")
+        table.add_column("text")
+        for item in result.evidence:
+            table.add_row(
+                item.id,
+                f"{item.score:.3f}",
+                escape(item.breadcrumb),
+                escape(item.text[:120]),
+            )
+        console.print(table)
+    console.print(f"[dim]trace: {result.trace_id}[/dim]")
+
+
 @docs_app.command("list")
 def docs_list(ctx: typer.Context) -> None:
     """List ingested documents."""
@@ -390,6 +462,77 @@ def docs_show(
             pages = f" pp.{section['page_start']}-{section['page_end']}"
         line = f"{indent}{section['path']}  [{section['char_start']}:{section['char_end']}]{pages}"
         console.print(escape(line), highlight=False)
+
+
+@trace_app.command("list")
+def trace_list(
+    ctx: typer.Context,
+    limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 20,
+) -> None:
+    """List recent query traces."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        console.print("no traces yet")
+        return
+    traces = list_traces(database, limit=limit)
+    if not traces:
+        console.print("no traces yet")
+        return
+
+    table = Table(title="Query traces")
+    table.add_column("id")
+    table.add_column("status")
+    table.add_column("question")
+    table.add_column("created")
+    table.add_column("ms", justify="right")
+    for trace in traces:
+        table.add_row(
+            trace.id[:12],
+            trace.status,
+            escape(trace.question[:60]),
+            trace.created_at[:19],
+            str(trace.duration_ms) if trace.duration_ms is not None else "-",
+        )
+    console.print(table)
+
+
+@trace_app.command("show")
+def trace_show(
+    ctx: typer.Context,
+    trace_id: Annotated[str, typer.Argument(help="Trace id or unique id prefix.")],
+) -> None:
+    """Show every recorded stage of one query trace."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    matches = find_trace_ids(database, trace_id)
+    if not matches:
+        _fail(f"trace not found: {trace_id}")
+    if len(matches) > 1:
+        _fail(f"ambiguous trace id prefix: {trace_id}")
+    trace = load_trace(database, matches[0])
+    if trace is None:
+        _fail(f"trace not found: {trace_id}")
+
+    console.print(f"[bold]{escape(trace.question)}[/bold]")
+    console.print(f"status: {trace.status.value}   id: {trace.id}")
+    if trace.answer:
+        console.print(Panel(escape(trace.answer), title="Answer"))
+
+    if trace.stages:
+        table = Table(title="Stages")
+        table.add_column("stage")
+        table.add_column("ms", justify="right")
+        table.add_column("data")
+        for stage in trace.stages:
+            data = json.dumps(stage.data, ensure_ascii=False, default=str)
+            if len(data) > 240:
+                data = f"{data[:240]}..."
+            table.add_row(stage.name, f"{stage.duration_ms:.1f}", escape(data))
+        console.print(table)
 
 
 @db_app.command("init")

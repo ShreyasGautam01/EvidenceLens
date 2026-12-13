@@ -19,11 +19,13 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation**, **M1 - Ingestion** and **M2 - Indexing** are
-implemented: project scaffold, configuration, domain models, SQLite store with
-versioned migrations and an FTS5 index, CLI, CI, structure-aware ingestion for PDF,
-Markdown and plain text, and retrieval units with local embeddings, BM25 and exact
-vector search. Grounded answer generation follows in M3-M8
+Milestones **M0 - Foundation**, **M1 - Ingestion**, **M2 - Indexing** and
+**M3 - Baseline QA** are implemented: project scaffold, configuration, domain models,
+SQLite store with versioned migrations and an FTS5 index, CLI, CI, structure-aware
+ingestion for PDF, Markdown and plain text, retrieval units with local embeddings,
+BM25 and exact vector search, hybrid retrieval with RRF and cross-encoder reranking,
+budgeted evidence assembly, grounded generation with citations, and persisted query
+traces. Advanced retrieval and verification follow in M4-M8
 (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
@@ -56,7 +58,14 @@ evidencelens docs list         # list ingested documents
 evidencelens docs show ID      # show a document's section tree
 evidencelens index [ID...]     # chunk + embed documents (--no-embeddings for lexical only)
 evidencelens search QUERY      # search units (--mode lexical|dense, --limit N)
+evidencelens ask QUESTION      # grounded, cited answer with a recorded trace
+evidencelens trace list        # recent query traces
+evidencelens trace show ID     # every stage of one trace
 ```
+
+`ask` needs an LLM endpoint: set `EVIDENCELENS_LLM_API_KEY` for a hosted
+OpenAI-compatible API, or `EVIDENCELENS_LLM_BASE_URL` for a local server (Ollama,
+vLLM, LM Studio). Ingestion, indexing and search work fully offline.
 
 The first `index` run downloads the embedding model (BGE-small by default, ~130 MB)
 from Hugging Face and caches it locally. `--no-embeddings` builds a lexical-only index
@@ -88,6 +97,10 @@ src/evidencelens/
   logging.py        human and JSON log output
   ingest/           parsers, normalization, section trees, ingestion service
   index/            chunking, embeddings, indexing service, lexical/dense search
+  retrieve/         hybrid retrieval, RRF fusion, cross-encoder reranking
+  generate/         LLM port, evidence context, prompts, citations
+  answer.py         end-to-end answer orchestration
+  tracing.py        persisted, stage-by-stage query traces
   models/           domain models (document tree, query traces)
   store/            SQLite lifecycle, migrations, FTS5 index
   utils/            hashing and deterministic ids

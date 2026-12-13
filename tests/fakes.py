@@ -11,6 +11,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from evidencelens.generate.llm import Message
+
 _TOKEN = re.compile(r"[a-z0-9]+")
 
 
@@ -38,3 +40,42 @@ class BagOfWordsEmbedder:
                 vector /= norm
             vectors.append(vector.tolist())
         return vectors
+
+
+class ScriptedLLM:
+    """LLM double that returns canned responses and records its prompts."""
+
+    def __init__(self, responses: Sequence[str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[list[Message]] = []
+
+    @property
+    def model_name(self) -> str:
+        return "test/scripted"
+
+    def complete(
+        self,
+        messages: Sequence[Message],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
+    ) -> str:
+        self.calls.append(list(messages))
+        if not self._responses:
+            raise AssertionError("no scripted response left")
+        return self._responses.pop(0)
+
+
+class KeywordReranker:
+    """Reranker double scoring by query/passage token overlap."""
+
+    @property
+    def model_name(self) -> str:
+        return "test/keyword"
+
+    def rerank(self, query: str, documents: Sequence[str]) -> list[float]:
+        query_tokens = set(_TOKEN.findall(query.lower()))
+        return [
+            float(len(query_tokens & set(_TOKEN.findall(document.lower()))))
+            for document in documents
+        ]

@@ -9,6 +9,8 @@ from typer.testing import CliRunner
 from evidencelens import __version__
 from evidencelens.cli import app
 from evidencelens.store import LATEST_SCHEMA_VERSION
+from evidencelens.store.database import Database
+from evidencelens.tracing import TraceRecorder
 
 runner = CliRunner()
 
@@ -84,3 +86,30 @@ def test_index_and_search_commands(tmp_path: Path) -> None:
     found = runner.invoke(app, ["--data-dir", str(data_dir), "search", "retrieval"])
     assert found.exit_code == 0, found.output
     assert "retrieval" in found.output.lower()
+
+
+def test_ask_requires_llm_configuration(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "ask", "What is retrieval?"])
+    assert result.exit_code == 1
+    assert "no LLM configured" in result.output
+
+
+def test_trace_list_and_show(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    database = Database(data_dir / "evidencelens.db")
+    recorder = TraceRecorder(database, "What is retrieval?")
+    with recorder.stage("retrieval") as data:
+        data["units"] = 3
+    trace_id = recorder.finish(answer="Retrieval finds relevant text [E1].")
+
+    listed = runner.invoke(app, ["--data-dir", str(data_dir), "trace", "list"])
+    assert listed.exit_code == 0, listed.output
+    assert "What is retrieval?" in listed.output
+
+    shown = runner.invoke(app, ["--data-dir", str(data_dir), "trace", "show", trace_id[:12]])
+    assert shown.exit_code == 0, shown.output
+    assert "retrieval" in shown.output
+    assert "Answer" in shown.output

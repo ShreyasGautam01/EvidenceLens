@@ -1,0 +1,54 @@
+"""Hybrid retrieval: dense + lexical candidates, RRF fusion, reranking."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from evidencelens.index.embedding import Embedder
+from evidencelens.index.search import search_dense, search_lexical
+from evidencelens.retrieve.fusion import RetrievedUnit, fuse_hits
+from evidencelens.retrieve.rerank import Reranker
+from evidencelens.store.database import Database
+
+
+class HybridRetriever:
+    """Two-stage retriever: recall-oriented fusion, then precision rerank."""
+
+    def __init__(
+        self,
+        database: Database,
+        embedder: Embedder,
+        reranker: Reranker | None = None,
+        *,
+        rrf_k: int = 60,
+    ) -> None:
+        self._database = database
+        self._embedder = embedder
+        self._reranker = reranker
+        self._rrf_k = rrf_k
+
+    def retrieve(
+        self,
+        query: str,
+        *,
+        candidate_k: int = 50,
+        limit: int = 10,
+    ) -> list[RetrievedUnit]:
+        """Return the best units for a query, best first."""
+        lexical = search_lexical(self._database, query, limit=candidate_k)
+        dense = search_dense(self._database, self._embedder, query, limit=candidate_k)
+        fused = fuse_hits({"lexical": lexical, "dense": dense}, k=self._rrf_k)
+        if not fused:
+            return []
+
+        if self._reranker is None:
+            return fused[:limit]
+
+        candidates = fused[:candidate_k]
+        scores = self._reranker.rerank(query, [unit.text for unit in candidates])
+        reranked = [
+            replace(unit, rerank_score=score)
+            for unit, score in zip(candidates, scores, strict=True)
+        ]
+        reranked.sort(key=lambda unit: unit.rerank_score or 0.0, reverse=True)
+        return reranked[:limit]
