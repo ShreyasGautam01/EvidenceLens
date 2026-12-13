@@ -7,6 +7,7 @@ import platform
 import sqlite3
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Never
 
@@ -20,6 +21,7 @@ from evidencelens import __version__
 from evidencelens.answer import AnswerService
 from evidencelens.config import Settings, load_settings
 from evidencelens.errors import EvidenceLensError, IngestionError
+from evidencelens.evaluate import DEFAULT_CONFIGS, load_dataset, run_ablation
 from evidencelens.generate.llm import OpenAICompatibleLLM
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
 from evidencelens.ingest import Ingestor
@@ -43,6 +45,8 @@ docs_app = typer.Typer(help="Inspect ingested documents.", no_args_is_help=True)
 app.add_typer(docs_app, name="docs")
 trace_app = typer.Typer(help="Inspect recorded query traces.", no_args_is_help=True)
 app.add_typer(trace_app, name="trace")
+eval_app = typer.Typer(help="Evaluation and ablation commands.", no_args_is_help=True)
+app.add_typer(eval_app, name="eval")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -577,6 +581,79 @@ def trace_show(
                 data = f"{data[:240]}..."
             table.add_row(stage.name, f"{stage.duration_ms:.1f}", escape(data))
         console.print(table)
+
+
+@eval_app.command("run")
+def eval_run(
+    ctx: typer.Context,
+    dataset_path: Annotated[Path, typer.Argument(help="Gold dataset JSON file.")],
+    k: Annotated[int, typer.Option("--k", min=1, max=100)] = 10,
+    configs: Annotated[
+        str, typer.Option("--configs", help="Comma-separated configuration names.")
+    ] = "lexical,dense,hybrid,hybrid+rerank",
+    candidate_k: Annotated[int, typer.Option("--candidate-k", min=5)] = 50,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", help="Directory for JSON and Markdown reports."),
+    ] = None,
+) -> None:
+    """Run a retrieval ablation over a gold dataset."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+
+    try:
+        dataset = load_dataset(dataset_path)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+    by_name = {config.name: config for config in DEFAULT_CONFIGS}
+    selected = []
+    for name in (part.strip() for part in configs.split(",")):
+        if not name:
+            continue
+        if name not in by_name:
+            _fail(f"unknown config '{name}'; available: {', '.join(by_name)}")
+        selected.append(by_name[name])
+    if not selected:
+        _fail("no configs selected")
+
+    try:
+        report = run_ablation(
+            database,
+            dataset,
+            FastEmbedEmbedder(settings.embedding_model),
+            configs=selected,
+            reranker=CrossEncoderReranker(settings.reranker_model),
+            k=k,
+            candidate_k=candidate_k,
+        )
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+    table = Table(title=f"Ablation: {report.dataset_name}")
+    table.add_column("config")
+    table.add_column("recall", justify="right")
+    table.add_column("nDCG", justify="right")
+    table.add_column("MRR", justify="right")
+    for result in report.results:
+        table.add_row(
+            result.config.name,
+            f"{result.recall:.3f}",
+            f"{result.ndcg:.3f}",
+            f"{result.mrr:.3f}",
+        )
+    console.print(table)
+
+    if output is not None:
+        output.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        json_path = output / f"eval-{stamp}.json"
+        md_path = output / f"eval-{stamp}.md"
+        json_path.write_text(report.to_json(), encoding="utf-8")
+        md_path.write_text(report.to_markdown(), encoding="utf-8")
+        console.print(f"wrote {json_path} and {md_path}")
 
 
 @db_app.command("init")

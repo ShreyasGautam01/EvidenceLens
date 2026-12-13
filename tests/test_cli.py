@@ -113,3 +113,26 @@ def test_trace_list_and_show(tmp_path: Path) -> None:
     assert shown.exit_code == 0, shown.output
     assert "retrieval" in shown.output
     assert "Answer" in shown.output
+
+
+def test_eval_run_lexical_config(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    source = tmp_path / "note.md"
+    source.write_text("# Note\n\nReciprocal Rank Fusion combines rankings.\n", encoding="utf-8")
+    runner.invoke(app, ["--data-dir", str(data_dir), "add", str(source)])
+    runner.invoke(app, ["--data-dir", str(data_dir), "index", "--no-embeddings"])
+    dataset = tmp_path / "questions.json"
+    dataset.write_text(
+        '{"name": "mini", "questions": [{"id": "q1",'
+        ' "question": "How are rankings combined?",'
+        ' "expected_phrases": ["Reciprocal Rank Fusion"]}]}',
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        ["--data-dir", str(data_dir), "eval", "run", str(dataset), "--configs", "lexical"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "lexical" in result.output

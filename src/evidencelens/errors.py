@@ -31,6 +31,10 @@ class IndexingError(EvidenceLensError):
     """Chunking, embedding or index maintenance failed."""
 
 
+class EvaluationError(EvidenceLensError):
+    """An evaluation dataset or run is invalid."""
+
+
 class RetrievalError(EvidenceLensError):
     """Retrieval pipeline failure."""
 

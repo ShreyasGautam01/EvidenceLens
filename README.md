@@ -19,15 +19,16 @@ stages, and each of them is measured rather than assumed.
 
 ## Status
 
-Milestones **M0 - Foundation** through **M5 - Verification** are implemented:
+Milestones **M0 - Foundation** through **M6 - Evaluation Lab** are implemented:
 project scaffold, configuration, domain models, SQLite store with versioned migrations
 and an FTS5 index, CLI, CI, structure-aware ingestion for PDF, Markdown and plain text,
 retrieval units with local embeddings, BM25 and exact vector search, hybrid retrieval
 with RRF and cross-encoder reranking, budgeted evidence assembly, grounded generation
 with citations, persisted query traces, query classification and planning, multi-query
-retrieval, comparative topic splitting, MMR diversity, and claim-level verification with
-confidence, conflict reporting and abstention policies. The evaluation lab and
-interfaces follow in M6-M8 (see [docs/roadmap.md](docs/roadmap.md)).
+retrieval, comparative topic splitting, MMR diversity, claim-level verification with
+confidence and abstention policies, and a reproducible retrieval-ablation harness with
+gold datasets and JSON/Markdown reports. Interfaces and hardening follow in M7-M8
+(see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Requirements
 
@@ -62,6 +63,7 @@ evidencelens search QUERY      # search units (--mode lexical|dense, --limit N)
 evidencelens ask QUESTION      # grounded, cited answer (--planner, --no-mmr, --verification)
 evidencelens trace list        # recent query traces
 evidencelens trace show ID     # every stage of one trace
+evidencelens eval run DATASET  # retrieval ablation with reproducible reports
 ```
 
 `ask` verifies its own claims by default (`--verification basic`). Use
@@ -106,6 +108,7 @@ src/evidencelens/
   retrieve/         hybrid retrieval, RRF fusion, MMR diversity, reranking
   reason/           query classification and planning
   verify/           claim splitting, support checking, confidence and abstention
+  evaluate/         gold datasets, retrieval metrics, ablation runner
   generate/         LLM port, evidence context, prompts, citations
   answer.py         end-to-end answer orchestration
   tracing.py        persisted, stage-by-stage query traces
@@ -113,6 +116,7 @@ src/evidencelens/
   store/            SQLite lifecycle, migrations, FTS5 index
   utils/            hashing and deterministic ids
 tests/              unit and integration tests
+examples/           small corpus, gold dataset and end-to-end walkthrough
 docs/               architecture and roadmap
 ```
 

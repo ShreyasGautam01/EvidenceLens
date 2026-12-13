@@ -82,3 +82,19 @@ if ablations show improvement.
 - LLM providers via an OpenAI-compatible interface.
 - Vector index implementations.
 - Evaluation datasets and metric suites.
+
+## Evaluation
+
+The evaluation lab (`evidencelens/evaluate`) compares retrieval configurations on a
+gold dataset and produces reproducible JSON/Markdown reports. Each report records the
+dataset content hash, embedding and reranker models, git revision and timestamp.
+
+- **Dataset labels**: `relevant_document_ids` or `expected_phrases`. Phrases are stable
+  across re-indexing because unit ids change with content.
+- **Retrieval metrics**: recall@k over expected aspects, aspect-aware nDCG@k (capped at
+  1.0), and MRR.
+- **Configurations**: lexical, dense, hybrid, hybrid+rerank, hybrid+rerank+MMR.
+- **Reproducibility**: identical corpus, dataset and models produce identical metrics.
+
+The same harness is the gate for every future RAG mechanism: a technique is kept only
+when it improves a measured metric without unacceptable cost.

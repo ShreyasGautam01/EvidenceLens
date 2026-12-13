@@ -1,0 +1,25 @@
+{
+  "name": "example-corpus",
+  "questions": [
+    {
+      "id": "q1",
+      "question": "How are lexical and dense rankings combined?",
+      "expected_phrases": ["Reciprocal Rank Fusion"]
+    },
+    {
+      "id": "q2",
+      "question": "What reranks the fused candidates?",
+      "expected_phrases": ["cross-encoder"]
+    },
+    {
+      "id": "q3",
+      "question": "Can chunks cross section boundaries?",
+      "expected_phrases": ["never cross section boundaries"]
+    },
+    {
+      "id": "q4",
+      "question": "What happens when claims are unsupported?",
+      "expected_phrases": ["abstention"]
+    }
+  ]
+}
