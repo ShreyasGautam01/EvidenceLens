@@ -13,8 +13,9 @@ another passage but not of the one it cites).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Protocol
 
@@ -25,13 +26,17 @@ from evidencelens.verify.claims import Claim
 _VERIFIER_PROMPT = (
     "You are a citation auditor. For each numbered claim, judge ONLY the evidence "
     "it cites. Verdicts: 'supported' (the cited evidence entails the claim), "
-    "'contradicted' (the cited evidence states the opposite), 'unsupported' (the "
-    "cited evidence does not establish it). A claim with no citation cannot be "
-    "supported. Optionally list non-cited evidence that independently supports or "
-    "contradicts the claim. Return JSON only: "
+    "'contradicted' (the cited evidence explicitly asserts the OPPOSITE of the "
+    "claim - not merely a different aspect, and not silence), 'unsupported' (the "
+    "cited evidence does not establish it, including when it is silent or about a "
+    "different operation). A claim with no citation cannot be supported. Every "
+    "supported or contradicted verdict MUST include 'quote': an exact substring of "
+    "the cited evidence that justifies the verdict; verdicts without a verbatim "
+    "quote are discarded. Optionally list non-cited evidence that independently "
+    "supports or contradicts the claim. Return JSON only: "
     '[{"claim_index": 0, "checks": [{"evidence_id": "E1", "verdict": '
-    '"supported|contradicted|unsupported", "confidence": 0.0, "rationale": "..."}], '
-    '"independent_support": [], "contradictions": []}]'
+    '"supported|contradicted|unsupported", "confidence": 0.0, "quote": "...", '
+    '"rationale": "..."}], "independent_support": [], "contradictions": []}]'
 )
 
 
@@ -51,6 +56,7 @@ class EvidenceCheck:
     verdict: Verdict
     confidence: float = 0.0
     rationale: str = ""
+    quote: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,7 +156,7 @@ def _aggregate(
 ) -> ClaimAssessment:
     invalid = tuple(citation for citation in claim.citations if citation not in evidence)
     checks = tuple(
-        check
+        _with_verified_quote(check, evidence)
         for check in (parsed.checks if parsed is not None else ())
         if check.evidence_id in claim.citations and check.evidence_id in evidence
     )
@@ -190,6 +196,25 @@ def _aggregate(
         independent_support=independent,
         contradictions=contradictions,
     )
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text.lower()).strip()
+
+
+def _with_verified_quote(check: EvidenceCheck, evidence: Mapping[str, Evidence]) -> EvidenceCheck:
+    """Discard a supported/contradicted verdict whose quote is not verbatim."""
+    if check.verdict is Verdict.UNSUPPORTED:
+        return check
+    quote = check.quote.strip()
+    source = evidence.get(check.evidence_id)
+    if not quote or source is None or _normalize(quote) not in _normalize(source.text):
+        return replace(
+            check,
+            verdict=Verdict.UNSUPPORTED,
+            rationale="unverified quote: verdict discarded",
+        )
+    return check
 
 
 def _string_list(value: object) -> tuple[str, ...]:
@@ -240,12 +265,14 @@ def _parse_assessments(response: str) -> dict[int, _ParsedAssessment]:
                     else 0.0
                 )
                 rationale = raw.get("rationale")
+                quote = raw.get("quote")
                 checks.append(
                     EvidenceCheck(
                         evidence_id=evidence_id,
                         verdict=verdict,
                         confidence=confidence,
                         rationale=rationale if isinstance(rationale, str) else "",
+                        quote=quote if isinstance(quote, str) else "",
                     )
                 )
 

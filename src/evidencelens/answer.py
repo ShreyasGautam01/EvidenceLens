@@ -28,7 +28,7 @@ from evidencelens.retrieve.mmr import mmr_select
 from evidencelens.retrieve.retriever import HybridRetriever
 from evidencelens.store.database import Database
 from evidencelens.tracing import TraceRecorder
-from evidencelens.verify.claims import split_claims
+from evidencelens.verify.claims import ClaimExtractor, HeuristicClaimExtractor
 from evidencelens.verify.policy import (
     VerificationMode,
     VerificationPolicy,
@@ -71,6 +71,7 @@ class AnswerService:
         planner: QueryPlanner | None = None,
         verifier: ClaimVerifier | None = None,
         rewriter: QueryRewriter | None = None,
+        claim_extractor: ClaimExtractor | None = None,
         verification: VerificationMode = VerificationMode.BASIC,
         min_support_ratio: float = 0.6,
         use_mmr: bool = True,
@@ -90,6 +91,9 @@ class AnswerService:
         self._planner = planner if planner is not None else HeuristicPlanner()
         self._verifier = verifier
         self._rewriter = rewriter if rewriter is not None else HeuristicRewriter()
+        self._claim_extractor = (
+            claim_extractor if claim_extractor is not None else HeuristicClaimExtractor()
+        )
         self._verification = verification
         self._policy = VerificationPolicy(mode=verification, min_support_ratio=min_support_ratio)
         self._use_mmr = use_mmr
@@ -279,7 +283,7 @@ class AnswerService:
                         self._llm,
                         check_conflicts=self._verification is VerificationMode.STRICT,
                     )
-                    claims = split_claims(answer)
+                    claims = self._claim_extractor.extract(answer)
                     assessments = verifier.verify(claims, {item.id: item for item in evidence})
                     report = build_report(assessments, self._policy)
                     data["claims"] = len(claims)

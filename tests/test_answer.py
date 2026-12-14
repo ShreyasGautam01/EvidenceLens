@@ -168,7 +168,8 @@ def _verifying_service(
 def _verdict(verdict: str, confidence: float = 0.9) -> str:
     return (
         f'[{{"claim_index": 0, "checks": [{{"evidence_id": "E1",'
-        f' "verdict": "{verdict}", "confidence": {confidence}}}]}}]'
+        f' "verdict": "{verdict}", "confidence": {confidence},'
+        f' "quote": "Hybrid retrieval fuses"}}]}}]'
     )
 
 

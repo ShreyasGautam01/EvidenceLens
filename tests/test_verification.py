@@ -51,6 +51,7 @@ def _verdict_response(
     *,
     evidence_id: str = "E1",
     independent: tuple[str, ...] = (),
+    quote: str = "Model A reached 85% recall",
 ) -> str:
     return json.dumps(
         [
@@ -61,6 +62,7 @@ def _verdict_response(
                         "evidence_id": evidence_id,
                         "verdict": verdict,
                         "confidence": confidence,
+                        "quote": quote,
                         "rationale": "test",
                     }
                 ],
@@ -171,3 +173,21 @@ def test_basic_mode_never_abstains() -> None:
 def test_empty_assessments_are_fully_supported() -> None:
     report = build_report([], VerificationPolicy())
     assert report.support_ratio == 1.0
+
+
+def test_supported_without_quote_is_discarded() -> None:
+    llm = ScriptedLLM([_verdict_response("supported", quote="")])
+    assessment = LLMClaimVerifier(llm).verify([_claim()], _evidence())[0]
+    assert assessment.verdict is Verdict.UNSUPPORTED
+
+
+def test_fabricated_quote_is_discarded() -> None:
+    llm = ScriptedLLM([_verdict_response("supported", quote="Model A reached 99% recall")])
+    assessment = LLMClaimVerifier(llm).verify([_claim()], _evidence())[0]
+    assert assessment.verdict is Verdict.UNSUPPORTED
+
+
+def test_verbatim_quote_is_accepted() -> None:
+    llm = ScriptedLLM([_verdict_response("supported", quote="Model A reached 85% recall")])
+    assessment = LLMClaimVerifier(llm).verify([_claim()], _evidence())[0]
+    assert assessment.verdict is Verdict.SUPPORTED

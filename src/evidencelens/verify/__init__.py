@@ -1,6 +1,12 @@
 """Evidence verification: claims, support checking and abstention policy."""
 
-from evidencelens.verify.claims import Claim, split_claims
+from evidencelens.verify.claims import (
+    Claim,
+    ClaimExtractor,
+    HeuristicClaimExtractor,
+    LLMClaimExtractor,
+    split_claims,
+)
 from evidencelens.verify.policy import (
     SupportTier,
     VerificationMode,
@@ -19,8 +25,11 @@ from evidencelens.verify.support import (
 __all__ = [
     "Claim",
     "ClaimAssessment",
+    "ClaimExtractor",
     "ClaimVerifier",
     "EvidenceCheck",
+    "HeuristicClaimExtractor",
+    "LLMClaimExtractor",
     "LLMClaimVerifier",
     "SupportTier",
     "Verdict",
