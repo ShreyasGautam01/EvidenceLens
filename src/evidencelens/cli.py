@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import platform
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -42,15 +43,18 @@ from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_
 from evidencelens.index.ann import maybe_build_ann_index
 from evidencelens.index.generations import active_generation, collect_garbage
 from evidencelens.ingest import Ingestor
+from evidencelens.jobs import STATUSES, enqueue, list_jobs
 from evidencelens.logging import configure_logging
 from evidencelens.reason import ConversationStore, HeuristicPlanner, LLMPlanner, QueryPlanner
 from evidencelens.retrieve import CrossEncoderReranker, HybridRetriever
 from evidencelens.store.collections import lookup_collection_id
 from evidencelens.store.database import Database
+from evidencelens.store.maintenance import prune
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
 from evidencelens.tracing import find_trace_ids, list_traces, load_trace
 from evidencelens.verify import VerificationMode
 from evidencelens.verify.support import LLMClaimVerifier
+from evidencelens.worker import build_handlers, run_forever
 
 app = typer.Typer(
     name="evidencelens",
@@ -64,6 +68,8 @@ docs_app = typer.Typer(help="Inspect ingested documents.", no_args_is_help=True)
 app.add_typer(docs_app, name="docs")
 trace_app = typer.Typer(help="Inspect recorded query traces.", no_args_is_help=True)
 app.add_typer(trace_app, name="trace")
+jobs_app = typer.Typer(help="Background job commands.", no_args_is_help=True)
+app.add_typer(jobs_app, name="jobs")
 eval_app = typer.Typer(help="Evaluation and ablation commands.", no_args_is_help=True)
 app.add_typer(eval_app, name="eval")
 
@@ -236,6 +242,16 @@ def doctor(ctx: typer.Context) -> None:
         detail = f"{data_dir} (will be created)" if creatable else f"cannot create {data_dir}"
         add("data dir", creatable, detail)
 
+    anchor = _nearest_existing_parent(data_dir)
+    if anchor is not None:
+        free = shutil.disk_usage(anchor).free
+        add(
+            "disk",
+            free >= 1024**3,
+            f"{free / (1024**3):.1f} GB free at {anchor}",
+            critical=False,
+        )
+
     database = Database(settings.database_path)
     if database.exists():
         try:
@@ -282,6 +298,10 @@ def add(
     collection: Annotated[
         str, typer.Option("--collection", "-c", help="Collection name.")
     ] = "default",
+    queue: Annotated[
+        bool,
+        typer.Option("--queue", help="Queue ingestion for the worker instead of running it now."),
+    ] = False,
 ) -> None:
     """Ingest documents into the library."""
     settings = _settings(ctx)
@@ -289,11 +309,17 @@ def add(
     if not database.exists():
         _fail("database not initialised; run 'evidencelens db init'")
 
+    if queue:
+        for path in paths:
+            job_id = enqueue(database, "ingest", {"path": str(path), "collection": collection})
+            console.print(f"queued {job_id} for {path}")
+        return
+
     ingestor = Ingestor(database, collection=collection)
     failures = 0
     for path in paths:
         try:
-            result = ingestor.ingest_path(path)
+            result = ingestor.ingest_path(path, max_bytes=settings.max_document_bytes)
         except IngestionError as exc:
             err_console.print(f"[red]error:[/red] {path}: {exc}")
             failures += 1
@@ -325,6 +351,9 @@ def index(
     no_ann: Annotated[
         bool, typer.Option("--no-ann", help="Skip building the ANN index artifact.")
     ] = False,
+    queue: Annotated[
+        bool, typer.Option("--queue", help="Queue indexing for the worker instead of running it.")
+    ] = False,
 ) -> None:
     """Chunk and index documents for retrieval."""
     settings = _settings(ctx)
@@ -333,6 +362,13 @@ def index(
         _fail("database not initialised; run 'evidencelens db init'")
     if rebuild and document_ids:
         _fail("--rebuild indexes the whole corpus; omit document ids")
+    if queue:
+        if no_embeddings:
+            _fail("--queue cannot be combined with --no-embeddings")
+        resolved = _resolve_document_ids(database, document_ids) if document_ids else None
+        job_id = enqueue(database, "index", {"document_ids": resolved, "rebuild": rebuild})
+        console.print(f"queued {job_id}")
+        return
 
     embedder = None if no_embeddings else FastEmbedEmbedder(settings.embedding_model)
     indexer = Indexer(database, embedder, target_tokens=settings.chunk_target_tokens)
@@ -1080,6 +1116,109 @@ def db_gc(ctx: typer.Context) -> None:
     console.print(
         f"removed {result.removed_units} units and {result.removed_artifacts} ANN artifact(s)"
     )
+
+
+@db_app.command("backup")
+def db_backup(
+    ctx: typer.Context,
+    destination: Annotated[
+        Path | None,
+        typer.Argument(help="Backup file (default: <data-dir>/backups/<timestamp>.db)."),
+    ] = None,
+) -> None:
+    """Write a consistent snapshot of the database."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+    target = destination
+    if target is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = settings.data_dir / "backups" / f"evidencelens-{stamp}.db"
+    try:
+        written = database.backup(target)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+    console.print(f"backup written to {written}")
+
+
+@db_app.command("prune")
+def db_prune(
+    ctx: typer.Context,
+    traces_days: Annotated[
+        int | None, typer.Option("--traces-days", min=1, help="Delete traces older than N days.")
+    ] = None,
+    cache_days: Annotated[
+        int | None,
+        typer.Option("--cache-days", min=1, help="Delete cached LLM responses older than N days."),
+    ] = None,
+) -> None:
+    """Delete old traces and cached LLM responses."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+    if traces_days is None and cache_days is None:
+        _fail("provide --traces-days and/or --cache-days")
+    result = prune(database, traces_days=traces_days, cache_days=cache_days)
+    console.print(f"removed {result.traces} trace(s) and {result.cache_entries} cache entr(ies)")
+
+
+@app.command()
+def worker(
+    ctx: typer.Context,
+    once: Annotated[
+        bool, typer.Option("--once", help="Process queued jobs once and exit.")
+    ] = False,
+    poll: Annotated[float, typer.Option("--poll", min=0.1, help="Seconds between polls.")] = 1.0,
+) -> None:
+    """Run background ingestion/indexing jobs."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+    processed = run_forever(database, build_handlers(settings), poll_seconds=poll, once=once)
+    console.print(f"processed {processed} job(s)")
+
+
+@jobs_app.command("list")
+def jobs_list(
+    ctx: typer.Context,
+    status: Annotated[
+        str | None, typer.Option("--status", help="pending, running, done or failed.")
+    ] = None,
+    limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 20,
+) -> None:
+    """List background jobs."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        console.print("no jobs yet")
+        return
+    if status is not None and status not in STATUSES:
+        _fail(f"status must be one of: {', '.join(STATUSES)}")
+    jobs = list_jobs(database, status=status, limit=limit)
+    if not jobs:
+        console.print("no jobs")
+        return
+
+    table = Table(title="Jobs")
+    table.add_column("id")
+    table.add_column("kind")
+    table.add_column("status")
+    table.add_column("attempts", justify="right")
+    table.add_column("created")
+    table.add_column("error")
+    for job in jobs:
+        table.add_row(
+            job.id[:12],
+            job.kind,
+            job.status,
+            str(job.attempts),
+            job.created_at[:19],
+            escape((job.error or "")[:60]),
+        )
+    console.print(table)
 
 
 def main() -> None:

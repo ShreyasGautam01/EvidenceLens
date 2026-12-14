@@ -31,6 +31,7 @@ def test_doctor_reports_environment(tmp_path: Path) -> None:
     result = runner.invoke(app, ["--data-dir", str(tmp_path / "data"), "doctor"])
     assert result.exit_code == 0, result.output
     assert "fts5" in result.output
+    assert "disk" in result.output
 
 
 def test_db_init_and_status(tmp_path: Path) -> None:
@@ -48,6 +49,21 @@ def test_db_status_without_database(tmp_path: Path) -> None:
     result = runner.invoke(app, ["--data-dir", str(tmp_path / "nothing"), "db", "status"])
     assert result.exit_code == 0
     assert "no database" in result.output
+
+
+def test_db_backup_and_prune(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    backup = tmp_path / "backup.db"
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "db", "backup", str(backup)])
+    assert result.exit_code == 0, result.output
+    assert backup.exists()
+
+    no_window = runner.invoke(app, ["--data-dir", str(data_dir), "db", "prune"])
+    assert no_window.exit_code == 1
+
+    pruned = runner.invoke(app, ["--data-dir", str(data_dir), "db", "prune", "--traces-days", "30"])
+    assert pruned.exit_code == 0, pruned.output
 
 
 def test_add_and_docs_commands(tmp_path: Path) -> None:
@@ -209,3 +225,29 @@ def test_eval_run_refuses_heldout_split(tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     assert "held out" in result.output
+
+
+def test_queue_and_worker_process_ingest(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    source = tmp_path / "queued.md"
+    source.write_text("# Queued\n\nBody.\n", encoding="utf-8")
+
+    queued = runner.invoke(app, ["--data-dir", str(data_dir), "add", "--queue", str(source)])
+    assert queued.exit_code == 0, queued.output
+    assert "queued job_" in queued.output
+
+    listing = runner.invoke(app, ["--data-dir", str(data_dir), "jobs", "list"])
+    assert listing.exit_code == 0, listing.output
+    assert "ingest" in listing.output
+
+    worked = runner.invoke(app, ["--data-dir", str(data_dir), "worker", "--once"])
+    assert worked.exit_code == 0, worked.output
+    assert "processed 1 job(s)" in worked.output
+
+    documents = runner.invoke(app, ["--data-dir", str(data_dir), "docs", "list"])
+    assert "Queued" in documents.output
+
+    done = runner.invoke(app, ["--data-dir", str(data_dir), "jobs", "list", "--status", "done"])
+    assert done.exit_code == 0, done.output
+    assert "done" in done.output

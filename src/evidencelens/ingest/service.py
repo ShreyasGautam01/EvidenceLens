@@ -118,11 +118,15 @@ class Ingestor:
         self._database = database
         self._collection = collection
 
-    def ingest_path(self, path: Path) -> IngestResult:
+    def ingest_path(self, path: Path, *, max_bytes: int | None = None) -> IngestResult:
         """Ingest one file. Re-ingesting unchanged, fully stored content is a no-op."""
         source = path.expanduser().resolve()
         if not source.is_file():
             raise IngestionError(f"file not found: {path}")
+        if max_bytes is not None and source.stat().st_size > max_bytes:
+            raise IngestionError(
+                f"file too large: {source.stat().st_size} bytes (limit {max_bytes})"
+            )
 
         parsed = parse_file(source)
         if not parsed.text.strip():

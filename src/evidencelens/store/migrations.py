@@ -258,6 +258,24 @@ _V8_SQL = """
 ALTER TABLE index_generations ADD COLUMN units_revision INTEGER NOT NULL DEFAULT 0;
 """
 
+_V9_SQL = """
+-- Durable background work (ingest/index). SQLite-backed on purpose: one
+-- writer, at-least-once semantics, no extra infrastructure.
+CREATE TABLE jobs (
+    id           TEXT PRIMARY KEY,
+    kind         TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    error        TEXT,
+    created_at   TEXT NOT NULL,
+    started_at   TEXT,
+    finished_at  TEXT
+);
+
+CREATE INDEX idx_jobs_status ON jobs(status, created_at);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
@@ -267,6 +285,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(6, "conversations and turns", _V6_SQL),
     Migration(7, "trigram lexical index for CJK", _V7_SQL),
     Migration(8, "ANN freshness revision", _V8_SQL),
+    Migration(9, "background jobs", _V9_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

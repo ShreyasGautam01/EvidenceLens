@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     chunk_target_tokens: int = Field(default=320, ge=64, le=2048)
     retrieval_candidates: int = Field(default=50, ge=5, le=500)
     ann_min_units: int = Field(default=10_000, ge=0)
+    max_document_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
 
     # Generation provider. Secrets are wrapped so they never appear in
     # logs or reprs.
@@ -72,6 +73,14 @@ class Settings(BaseSettings):
             return Path(value).expanduser()
         if isinstance(value, Path):
             return value.expanduser()
+        return value
+
+    @field_validator("llm_api_key", "llm_base_url", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: object) -> object:
+        """Empty environment values (common in Compose) mean 'not configured'."""
+        if isinstance(value, str) and not value.strip():
+            return None
         return value
 
     @property

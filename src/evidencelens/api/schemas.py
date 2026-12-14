@@ -11,6 +11,7 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     database: bool
+    disk_free_mb: int | None = None
 
 
 class DocumentSummary(BaseModel):

@@ -1,0 +1,39 @@
+name: evidencelens
+
+services:
+  evidencelens:
+    build: .
+    environment:
+      EVIDENCELENS_DATA_DIR: /data
+      EVIDENCELENS_API_TOKEN: ${EVIDENCELENS_API_TOKEN:?set EVIDENCELENS_API_TOKEN in .env}
+      EVIDENCELENS_LLM_API_KEY: ${EVIDENCELENS_LLM_API_KEY:-}
+      EVIDENCELENS_LLM_BASE_URL: ${EVIDENCELENS_LLM_BASE_URL:-}
+      EVIDENCELENS_LLM_MODEL: ${EVIDENCELENS_LLM_MODEL:-gpt-4o-mini}
+      EVIDENCELENS_LLM_PROFILE: ${EVIDENCELENS_LLM_PROFILE:-openai}
+    volumes:
+      - evidencelens-data:/data
+      - model-cache:/models
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - evidencelens
+    restart: unless-stopped
+
+volumes:
+  evidencelens-data:
+  model-cache:
+  caddy-data:
+  caddy-config:

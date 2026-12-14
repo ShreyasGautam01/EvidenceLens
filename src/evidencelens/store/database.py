@@ -72,3 +72,21 @@ class Database:
             return 0
         with self.session() as conn:
             return current_version(conn)
+
+    def backup(self, destination: Path) -> Path:
+        """Write a consistent snapshot using SQLite's online backup API."""
+        if not self.exists():
+            raise StoreError(f"database does not exist: {self._path}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            raise StoreError(f"backup destination already exists: {destination}")
+        source = sqlite3.connect(self._path)
+        try:
+            target = sqlite3.connect(destination)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        finally:
+            source.close()
+        return destination

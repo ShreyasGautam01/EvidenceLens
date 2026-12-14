@@ -50,3 +50,11 @@ def test_invalid_value_raises_config_error(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("EVIDENCELENS_CHUNK_TARGET_TOKENS", "1")
     with pytest.raises(ConfigError):
         load_settings()
+
+
+def test_empty_llm_values_mean_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVIDENCELENS_LLM_API_KEY", "")
+    monkeypatch.setenv("EVIDENCELENS_LLM_BASE_URL", "   ")
+    settings = Settings()
+    assert settings.llm_api_key is None
+    assert settings.llm_base_url is None

@@ -58,7 +58,9 @@ def client(tmp_path: Path) -> TestClient:
 def test_health(client: TestClient) -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
-    assert response.json()["database"] is True
+    body = response.json()
+    assert body["database"] is True
+    assert body["disk_free_mb"] is not None
 
 
 def test_documents_and_detail(client: TestClient) -> None:
@@ -155,7 +157,13 @@ def test_api_token_is_enforced(tmp_path: Path) -> None:
     Database(settings.database_path).initialize()
     client = TestClient(create_app(settings, api_token="secret"))
 
-    assert client.get("/api/health").status_code == 401
-    assert client.get("/api/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
-    assert client.get("/api/health", headers={"Authorization": "Bearer secret"}).status_code == 200
+    # Health is intentionally public for container healthchecks.
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/documents").status_code == 401
+    assert (
+        client.get("/api/documents", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    )
+    assert (
+        client.get("/api/documents", headers={"Authorization": "Bearer secret"}).status_code == 200
+    )
     assert client.get("/").status_code == 200

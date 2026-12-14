@@ -127,3 +127,34 @@ def test_connect_requires_data_directory(tmp_path: Path) -> None:
     database = Database(tmp_path / "absent" / "evidencelens.db")
     with pytest.raises(StoreError):
         database.connect()
+
+
+def test_backup_roundtrip(database: Database, tmp_path: Path) -> None:
+    database.initialize()
+    with database.session() as conn:
+        conn.execute(
+            "INSERT INTO collections (id, name, created_at) VALUES ('c1', 'kept', '2026-01-01')"
+        )
+
+    backup_path = database.backup(tmp_path / "backup" / "snapshot.db")
+
+    restored = Database(backup_path)
+    assert restored.schema_version() == LATEST_SCHEMA_VERSION
+    with restored.session() as conn:
+        names = [row["name"] for row in conn.execute("SELECT name FROM collections")]
+    assert names == ["kept"]
+
+
+def test_backup_requires_existing_database_and_free_destination(
+    database: Database, tmp_path: Path
+) -> None:
+    from evidencelens.errors import StoreError
+
+    with pytest.raises(StoreError):
+        database.backup(tmp_path / "none.db")
+
+    database.initialize()
+    destination = tmp_path / "exists.db"
+    destination.write_text("occupied", encoding="utf-8")
+    with pytest.raises(StoreError):
+        database.backup(destination)

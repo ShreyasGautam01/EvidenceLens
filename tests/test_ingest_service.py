@@ -90,6 +90,13 @@ def test_missing_file_is_rejected(tmp_path: Path) -> None:
         Ingestor(database).ingest_path(tmp_path / "absent.md")
 
 
+def test_size_limit_is_enforced(tmp_path: Path) -> None:
+    source = tmp_path / "paper.md"
+    source.write_text("# Title\n\nSome content.\n", encoding="utf-8")
+    with pytest.raises(IngestionError, match="file too large"):
+        Ingestor(_database(tmp_path)).ingest_path(source, max_bytes=4)
+
+
 def test_empty_document_is_rejected(tmp_path: Path) -> None:
     source = tmp_path / "empty.md"
     source.write_text("   \n\n\t\n", encoding="utf-8")

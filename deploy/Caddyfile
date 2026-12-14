@@ -1,0 +1,13 @@
+# EvidenceLens reverse proxy.
+#
+# For anything beyond a trusted network, put authentication in front:
+#   basic_auth {
+#       admin $2a$14$...   # caddy hash-password --plaintext '...'
+#   }
+# or use an OAuth/identity-aware proxy. The application also requires a
+# bearer token for its API, but that is a shared secret, not user identity.
+
+{$DOMAIN:localhost} {
+    encode zstd gzip
+    reverse_proxy evidencelens:8000
+}

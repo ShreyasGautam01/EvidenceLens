@@ -7,6 +7,7 @@ their own embedder, reranker and LLM without touching global state.
 from __future__ import annotations
 
 import secrets
+import shutil
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,11 @@ def create_app(
     async def require_token(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        if api_token is not None and request.url.path.startswith("/api"):
+        if (
+            api_token is not None
+            and request.url.path.startswith("/api")
+            and request.url.path != "/api/health"
+        ):
             header = request.headers.get("authorization", "")
             if not secrets.compare_digest(header, f"Bearer {api_token}"):
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
@@ -114,7 +119,16 @@ def create_app(
 
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
-        return HealthResponse(status="ok", version=__version__, database=database.exists())
+        anchor = database.path.parent
+        while not anchor.exists() and anchor != anchor.parent:
+            anchor = anchor.parent
+        free_mb = shutil.disk_usage(anchor).free // (1024 * 1024) if anchor.exists() else None
+        return HealthResponse(
+            status="ok",
+            version=__version__,
+            database=database.exists(),
+            disk_free_mb=free_mb,
+        )
 
     @app.get("/api/documents", response_model=list[DocumentSummary])
     def documents(request: Request) -> list[DocumentSummary]:

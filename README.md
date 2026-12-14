@@ -154,6 +154,7 @@ CI runs the same checks on every push to `main` and on pull requests.
 
 ## Documentation
 
+- [Deployment](docs/deployment.md)
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [Evaluation](docs/evaluation.md)
