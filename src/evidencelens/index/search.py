@@ -86,25 +86,65 @@ def search_lexical(
     *,
     collection_id: str | None = None,
 ) -> list[SearchHit]:
-    """BM25 search over unit text and breadcrumbs."""
-    match = _fts_query(query)
-    if not match:
+    """BM25 search over unit text and breadcrumbs.
+
+    Queries containing CJK text are fused (RRF) across the unicode61 index
+    and the trigram index: the former handles word and prefix matches, the
+    latter arbitrary substrings inside unsegmented CJK runs.
+    """
+    unicode_match = _fts_query(query)
+    if not unicode_match:
         return []
+    trigram_match = _fts_query(_cjk_terms(query))
+
     with database.session() as conn:
         active = active_generation(conn)
         active_id = active.id if active is not None else None
-        rows = conn.execute(
-            f"SELECT {_COLUMNS}, bm25(units_fts) AS score"
-            " FROM units_fts"
-            " JOIN units u ON u.rowid = units_fts.rowid"
-            " JOIN documents d ON d.id = u.document_id"
-            " WHERE units_fts MATCH ?"
-            "   AND (? IS NULL OR u.generation_id = ? OR u.generation_id IS NULL)"
-            "   AND (? IS NULL OR d.collection_id = ?)"
-            " ORDER BY score LIMIT ?",
-            (match, active_id, active_id, collection_id, collection_id, limit),
-        ).fetchall()
-    return [_hit(row, -float(row["score"])) for row in rows]
+        rows = _query_fts(conn, "units_fts", unicode_match, limit, active_id, collection_id)
+        if not trigram_match:
+            return [_hit(row, -float(row["score"])) for row in rows]
+        trigram_rows = _query_fts(
+            conn, "units_fts_trigram", trigram_match, limit, active_id, collection_id
+        )
+
+    scores: dict[str, float] = {}
+    rows_by_id: dict[str, sqlite3.Row] = {}
+    for ranking in (rows, trigram_rows):
+        for rank, row in enumerate(ranking, start=1):
+            unit_id = str(row["id"])
+            rows_by_id.setdefault(unit_id, row)
+            scores[unit_id] = scores.get(unit_id, 0.0) + 1.0 / (60 + rank)
+
+    ordered = sorted(scores, key=lambda unit_id: scores[unit_id], reverse=True)[:limit]
+    return [_hit(rows_by_id[unit_id], scores[unit_id]) for unit_id in ordered]
+
+
+def _query_fts(
+    conn: sqlite3.Connection,
+    table: str,
+    match: str,
+    limit: int,
+    active_id: str | None,
+    collection_id: str | None,
+) -> list[sqlite3.Row]:
+    return conn.execute(
+        f"SELECT {_COLUMNS}, bm25({table}) AS score"
+        f" FROM {table}"
+        f" JOIN units u ON u.rowid = {table}.rowid"
+        " JOIN documents d ON d.id = u.document_id"
+        f" WHERE {table} MATCH ?"
+        "   AND (? IS NULL OR u.generation_id = ? OR u.generation_id IS NULL)"
+        "   AND (? IS NULL OR d.collection_id = ?)"
+        f" ORDER BY bm25({table}) LIMIT ?",
+        (match, active_id, active_id, collection_id, collection_id, limit),
+    ).fetchall()
+
+
+def _cjk_terms(query: str) -> str:
+    """CJK tokens long enough for trigram matching (>= 3 characters)."""
+    return " ".join(
+        token for token in _TOKEN.findall(query) if _CJK.search(token) and len(token) >= 3
+    )
 
 
 def search_dense(

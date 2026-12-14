@@ -220,6 +220,38 @@ CREATE TABLE conversation_turns (
 CREATE INDEX idx_turns_conversation ON conversation_turns(conversation_id, created_at);
 """
 
+_V7_SQL = """
+-- Secondary lexical index for CJK text. unicode61 treats an unsegmented CJK
+-- run as one token, so only prefix matches work; trigram supports arbitrary
+-- substrings. Queries containing CJK are fused across both indexes.
+CREATE VIRTUAL TABLE units_fts_trigram USING fts5(
+    text,
+    breadcrumb,
+    content='units',
+    content_rowid='rowid',
+    tokenize='trigram'
+);
+
+CREATE TRIGGER units_tri_ai AFTER INSERT ON units BEGIN
+    INSERT INTO units_fts_trigram(rowid, text, breadcrumb)
+    VALUES (new.rowid, new.text, new.breadcrumb);
+END;
+
+CREATE TRIGGER units_tri_ad AFTER DELETE ON units BEGIN
+    INSERT INTO units_fts_trigram(units_fts_trigram, rowid, text, breadcrumb)
+    VALUES ('delete', old.rowid, old.text, old.breadcrumb);
+END;
+
+CREATE TRIGGER units_tri_au AFTER UPDATE ON units BEGIN
+    INSERT INTO units_fts_trigram(units_fts_trigram, rowid, text, breadcrumb)
+    VALUES ('delete', old.rowid, old.text, old.breadcrumb);
+    INSERT INTO units_fts_trigram(rowid, text, breadcrumb)
+    VALUES (new.rowid, new.text, new.breadcrumb);
+END;
+
+INSERT INTO units_fts_trigram(units_fts_trigram) VALUES('rebuild');
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
@@ -227,6 +259,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, "embedding index generations", _V4_SQL),
     Migration(5, "page maps and persisted blocks", _V5_SQL),
     Migration(6, "conversations and turns", _V6_SQL),
+    Migration(7, "trigram lexical index for CJK", _V7_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

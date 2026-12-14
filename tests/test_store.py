@@ -53,6 +53,7 @@ def test_initialize_creates_schema(database: Database) -> None:
         "sections",
         "units",
         "units_fts",
+        "units_fts_trigram",
         "traces",
         "llm_cache",
         "index_generations",
@@ -84,6 +85,30 @@ def test_fts_index_tracks_unit_insert_update_delete(database: Database) -> None:
 
     with database.session() as conn:
         assert _fts_match(conn, "lexical") == []
+
+
+def test_trigram_index_tracks_units(database: Database) -> None:
+    database.initialize()
+    with database.session() as conn:
+        _seed(conn)
+
+    def matches(conn: sqlite3.Connection, term: str) -> list[sqlite3.Row]:
+        return conn.execute(
+            "SELECT rowid FROM units_fts_trigram WHERE units_fts_trigram MATCH ?",
+            (f'"{term}"',),
+        ).fetchall()
+
+    with database.session() as conn:
+        assert len(matches(conn, "neural")) == 1
+        conn.execute("UPDATE units SET text = 'lexical search works' WHERE id = 'u1'")
+
+    with database.session() as conn:
+        assert matches(conn, "neural") == []
+        assert len(matches(conn, "lexical")) == 1
+        conn.execute("DELETE FROM units WHERE id = 'u1'")
+
+    with database.session() as conn:
+        assert matches(conn, "lexical") == []
 
 
 def test_foreign_keys_are_enforced(database: Database) -> None:

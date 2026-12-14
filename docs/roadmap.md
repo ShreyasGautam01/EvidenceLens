@@ -37,6 +37,6 @@ Driven by an external architecture review. Work is gated on measured evidence.
 |---|---|---|
 | I1 Evaluation tooling | stats, corpus validation, held-out guard, answer matrix, claim-level evaluation, expanded demo set | tooling complete; expert-labeled 100-question set pending |
 | I2 Verification accuracy | claim extraction, verifier prompt, NLI decision | claim extraction + quote-grounded verdicts complete; NLI decision pending |
-| I3 Multilingual retrieval | CJK tokenizer spike and decision | planned |
+| I3 Multilingual retrieval | CJK tokenizer spike and decision | trigram index adopted and fused; 2-char terms and emoji remain limited |
 | I4 Document intelligence | multi-column PDF, table-aware answering | planned |
 | I5 Scale and ops | synthetic-vector scaling, ANN decision | planned |

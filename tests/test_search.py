@@ -120,6 +120,23 @@ def test_lexical_search_matches_cjk_prefix(tmp_path: Path) -> None:
     assert search_lexical(database, "中文检索", limit=5)
 
 
+def test_lexical_search_matches_cjk_mid_run(tmp_path: Path) -> None:
+    database = Database(tmp_path / "cjk" / "evidencelens.db")
+    database.initialize()
+    source = tmp_path / "cjk.md"
+    source.write_text(
+        "# 标题\n\n本文档讨论了研究结果。关于主题07的方法，我们进一步分析了实验结果。\n",  # noqa: RUF001
+        encoding="utf-8",
+    )
+    ingested = Ingestor(database).ingest_path(source)
+    Indexer(database, None, target_tokens=32).index_document(ingested.document_id)
+
+    # "主题07" sits in the middle of the unicode61 token "关于主题07的方法".
+    assert search_lexical(database, "主题07", limit=5)
+    # A two-character CJK term cannot use the trigram index; documented limit.
+    assert search_lexical(database, "主题", limit=5) == []
+
+
 def test_reranker_receives_breadcrumb_context(database: Database) -> None:
     reranker = KeywordReranker()
     retriever = HybridRetriever(database, BagOfWordsEmbedder(VOCABULARY), reranker)
