@@ -5,12 +5,15 @@ from __future__ import annotations
 import pytest
 
 from evidencelens.evaluate.metrics import (
+    aurc,
     bootstrap_ci,
+    f1_score,
     graded_ndcg_at_k,
     mean,
     precision_at_k,
     recall_at_k,
     reciprocal_rank,
+    risk_coverage_curve,
     source_coverage,
 )
 
@@ -54,6 +57,29 @@ def test_source_coverage() -> None:
 def test_mean() -> None:
     assert mean([1.0, 0.0]) == 0.5
     assert mean([]) == 0.0
+
+
+def test_f1_score() -> None:
+    assert f1_score(1.0, 1.0) == 1.0
+    assert f1_score(0.5, 0.5) == 0.5
+    assert f1_score(0.0, 0.0) == 0.0
+
+
+def test_risk_coverage_curve() -> None:
+    points = risk_coverage_curve([0.9, 0.5, 0.1], [False, True, False])
+    assert points[0] == (0.0, 0.0)
+    assert points[1] == pytest.approx((1 / 3, 0.0))
+    assert points[2] == pytest.approx((2 / 3, 0.5))
+    assert points[3] == pytest.approx((1.0, 1 / 3))
+    assert risk_coverage_curve([], []) == []
+
+
+def test_aurc_rewards_good_ordering() -> None:
+    confidences = [0.9, 0.8, 0.2, 0.1]
+    good = [False, False, True, True]
+    bad = [True, True, False, False]
+    assert aurc(confidences, good) < aurc(confidences, bad)
+    assert aurc([], []) == 0.0
 
 
 def test_bootstrap_ci_is_deterministic_and_contains_mean() -> None:

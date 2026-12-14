@@ -7,6 +7,7 @@ overlap and 1.0 for a perfect result.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Collection, Mapping, Sequence
 
@@ -71,6 +72,41 @@ def source_coverage(
 def mean(values: Sequence[float]) -> float:
     """Arithmetic mean; 0.0 for an empty sequence."""
     return sum(values) / len(values) if values else 0.0
+
+
+def f1_score(precision: float, recall: float) -> float:
+    """Harmonic mean of precision and recall."""
+    return 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+
+
+def risk_coverage_curve(
+    confidences: Sequence[float], errors: Sequence[bool]
+) -> list[tuple[float, float]]:
+    """Risk at each coverage level, selecting by descending confidence.
+
+    Returns ``(coverage, risk)`` points anchored at ``(0, 0)`` and ending at
+    full coverage.
+    """
+    if not confidences or len(confidences) != len(errors):
+        return []
+    order = sorted(range(len(confidences)), key=lambda index: confidences[index], reverse=True)
+    points: list[tuple[float, float]] = [(0.0, 0.0)]
+    cumulative_errors = 0
+    for position, index in enumerate(order, start=1):
+        cumulative_errors += 1 if errors[index] else 0
+        points.append((position / len(order), cumulative_errors / position))
+    return points
+
+
+def aurc(confidences: Sequence[float], errors: Sequence[bool]) -> float:
+    """Area under the risk-coverage curve (lower is better)."""
+    points = risk_coverage_curve(confidences, errors)
+    if len(points) < 2:
+        return 0.0
+    area = 0.0
+    for (start_coverage, start_risk), (end_coverage, end_risk) in itertools.pairwise(points):
+        area += (end_coverage - start_coverage) * (start_risk + end_risk) / 2
+    return area
 
 
 def bootstrap_ci(

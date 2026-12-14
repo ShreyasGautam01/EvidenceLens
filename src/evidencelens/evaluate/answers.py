@@ -16,7 +16,7 @@ from typing import Protocol
 
 from evidencelens.answer import AnswerResult
 from evidencelens.evaluate.dataset import EvalDataset, EvalQuestion
-from evidencelens.evaluate.metrics import mean
+from evidencelens.evaluate.metrics import aurc, f1_score, mean
 from evidencelens.evaluate.resolution import ResolvedQuestion, resolve_question
 from evidencelens.generate.llm import LLM, Message
 from evidencelens.models.trace import TraceStatus
@@ -124,10 +124,12 @@ class AnswerReport:
     mean_correctness: float
     citation_precision: float
     citation_recall: float
+    citation_f1: float
     abstention_precision: float | None
     abstention_recall: float | None
     coverage: float
     risk: float
+    aurc: float
     tier_risk: dict[str, tuple[float, float]]
 
     def to_markdown(self) -> str:
@@ -139,10 +141,12 @@ class AnswerReport:
             f"| mean correctness | {self.mean_correctness:.3f} |",
             f"| citation precision | {self.citation_precision:.3f} |",
             f"| citation recall | {self.citation_recall:.3f} |",
+            f"| citation F1 | {self.citation_f1:.3f} |",
             f"| abstention precision | {_format_optional(self.abstention_precision)} |",
             f"| abstention recall | {_format_optional(self.abstention_recall)} |",
             f"| coverage | {self.coverage:.3f} |",
             f"| risk (at coverage) | {self.risk:.3f} |",
+            f"| AURC | {self.aurc:.3f} |",
             "",
             "| support tier | coverage | risk |",
             "|---|---|---|",
@@ -226,17 +230,28 @@ def _summarize(scores: list[AnswerScore]) -> AnswerReport:
             tier_errors / len(tier_scores),
         )
 
+    citation_precision = mean([score.citation_precision for score in answerable])
+    citation_recall = mean([score.citation_recall for score in answerable])
+    # AURC over answered questions: given that we answer, how well does the
+    # support signal order risk? Abstention is summarized by coverage.
+    answered_confidences = [
+        score.support_ratio if score.support_ratio is not None else 0.0 for score in answered
+    ]
+    answered_errors = [score.correctness < 2 for score in answered]
+
     return AnswerReport(
         scores=tuple(scores),
         # Correctness is averaged over answerable questions only; unanswerable
         # questions are measured by abstention precision/recall instead.
         mean_correctness=mean([float(score.correctness) for score in answerable]),
-        citation_precision=mean([score.citation_precision for score in answerable]),
-        citation_recall=mean([score.citation_recall for score in answerable]),
+        citation_precision=citation_precision,
+        citation_recall=citation_recall,
+        citation_f1=f1_score(citation_precision, citation_recall),
         abstention_precision=(len(correct_abstentions) / len(abstained) if abstained else None),
         abstention_recall=(len(correct_abstentions) / len(unanswerable) if unanswerable else None),
         coverage=len(answered) / len(scores) if scores else 0.0,
         risk=len(errors) / len(answered) if answered else 0.0,
+        aurc=aurc(answered_confidences, answered_errors),
         tier_risk=tiers,
     )
 

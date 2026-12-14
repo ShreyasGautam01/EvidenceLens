@@ -129,10 +129,12 @@ def test_answered_and_correct_abstention(database: Database) -> None:
     assert report.mean_correctness == 3.0
     assert report.citation_precision == 1.0
     assert report.citation_recall == 1.0
+    assert report.citation_f1 == 1.0
     assert report.abstention_precision == 1.0
     assert report.abstention_recall == 1.0
     assert report.coverage == 0.5
     assert report.risk == 0.0
+    assert report.aurc == 0.0
     assert report.tier_risk["high"] == (0.5, 0.0)
 
 
@@ -152,6 +154,7 @@ def test_false_abstention_and_confident_error(database: Database) -> None:
     assert report.abstention_recall == 0.0
     assert report.coverage == 0.5
     assert report.risk == 1.0
+    assert report.aurc == 0.5
 
 
 def test_abstention_metrics_are_not_applicable_without_unanswerable_questions(
