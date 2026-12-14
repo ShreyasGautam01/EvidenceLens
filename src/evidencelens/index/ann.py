@@ -45,11 +45,6 @@ class AnnMetadata:
     built_at: str
 
 
-def artifact_dir(database: Database) -> Path:
-    """Directory holding ANN artifacts next to the database."""
-    return database.path.parent / "indexes"
-
-
 # Loading a FAISS index from disk is expensive relative to a query, so the
 # server keeps a few recently used artifacts in memory. Freshness is still
 # checked against the database on every load.
@@ -153,7 +148,7 @@ def build_ann_index(
         ef_search=ef_search,
         built_at=utc_now().isoformat(),
     )
-    directory = artifact_dir(database) / generation_id
+    directory = database.index_dir / generation_id
     AnnIndex(index=index, ids=ids, metadata=metadata).save(directory)
     _CACHE.pop(str(directory), None)
     return directory
@@ -176,7 +171,7 @@ def maybe_build_ann_index(database: Database, *, min_units: int) -> Path | None:
 
 def load_ann_index(database: Database, generation: IndexGeneration) -> AnnIndex | None:
     """Load an artifact only if it matches the live generation state."""
-    directory = artifact_dir(database) / generation.id
+    directory = database.index_dir / generation.id
     ann = _CACHE.get(str(directory))
     if ann is None:
         ann = AnnIndex.load(directory)

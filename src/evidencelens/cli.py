@@ -40,7 +40,7 @@ from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
 from evidencelens.generate.profiles import get_profile
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
 from evidencelens.index.ann import maybe_build_ann_index
-from evidencelens.index.generations import active_generation
+from evidencelens.index.generations import active_generation, collect_garbage
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
 from evidencelens.reason import ConversationStore, HeuristicPlanner, LLMPlanner, QueryPlanner
@@ -1064,6 +1064,22 @@ def db_status(ctx: typer.Context) -> None:
         )
     else:
         console.print("generation: none (run 'evidencelens index')")
+
+
+@db_app.command("gc")
+def db_gc(ctx: typer.Context) -> None:
+    """Remove units and ANN artifacts from inactive index generations."""
+    settings = _settings(ctx)
+    database = Database(settings.database_path)
+    if not database.exists():
+        _fail("database not initialised; run 'evidencelens db init'")
+    try:
+        result = collect_garbage(database)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+    console.print(
+        f"removed {result.removed_units} units and {result.removed_artifacts} ANN artifact(s)"
+    )
 
 
 def main() -> None:

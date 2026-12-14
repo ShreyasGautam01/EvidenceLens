@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from evidencelens.errors import IndexingError, RetrievalError
-from evidencelens.index.generations import active_generation
+from evidencelens.index.generations import active_generation, collect_garbage
 from evidencelens.index.indexer import Indexer
 from evidencelens.index.search import search_dense, search_lexical
 from evidencelens.ingest.service import Ingestor
@@ -148,3 +148,33 @@ def test_lexical_only_units_stay_searchable_after_embedding_one_document(
 
     assert search_lexical(database, "alpha", 5)
     assert search_lexical(database, "beta", 5)
+
+
+def test_collect_garbage_removes_inactive_units_and_artifacts(database: Database) -> None:
+    ingested = _ingest(database)
+    Indexer(database, BagOfWordsEmbedder(VOCABULARY)).index_document(ingested.document_id)
+    with database.session() as conn:
+        first = active_generation(conn)
+    assert first is not None
+
+    stale_dir = database.index_dir / first.id
+    stale_dir.mkdir(parents=True)
+    (stale_dir / "stale.bin").write_text("x", encoding="utf-8")
+
+    Indexer(database, AlternateEmbedder(VOCABULARY)).index_all(rebuild=True)
+
+    # Re-create an orphan unit in the old generation to exercise unit cleanup.
+    with database.session() as conn:
+        document_id = conn.execute("SELECT id FROM documents LIMIT 1").fetchone()["id"]
+        conn.execute(
+            "INSERT INTO units (id, document_id, ordinal, text, breadcrumb,"
+            " char_start, char_end, created_at, generation_id)"
+            " VALUES ('orphan_unit', ?, 999, 'orphan', 'Doc', 0, 5, '2026-01-01', ?)",
+            (document_id, first.id),
+        )
+
+    result = collect_garbage(database)
+
+    assert result.removed_units == 1
+    assert result.removed_artifacts == 1
+    assert not stale_dir.exists()

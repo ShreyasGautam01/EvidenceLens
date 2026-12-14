@@ -133,8 +133,8 @@ def test_lexical_search_matches_cjk_mid_run(tmp_path: Path) -> None:
 
     # "主题07" sits in the middle of the unicode61 token "关于主题07的方法".
     assert search_lexical(database, "主题07", limit=5)
-    # A two-character CJK term cannot use the trigram index; documented limit.
-    assert search_lexical(database, "主题", limit=5) == []
+    # Two-character CJK terms use the unindexed LIKE fallback.
+    assert search_lexical(database, "主题", limit=5)
 
 
 def test_reranker_receives_breadcrumb_context(database: Database) -> None:

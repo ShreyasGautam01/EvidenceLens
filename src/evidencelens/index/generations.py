@@ -9,12 +9,14 @@ finished and activated in a single transaction.
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from dataclasses import dataclass
 
 from evidencelens.errors import IndexingError
 from evidencelens.index.embedding import EmbeddingConfig
 from evidencelens.models.document import utc_now
+from evidencelens.store.database import Database
 from evidencelens.utils.hashing import stable_id
 
 
@@ -146,3 +148,33 @@ def bump_units_revision(conn: sqlite3.Connection, generation_id: str) -> None:
         "UPDATE index_generations SET units_revision = units_revision + 1 WHERE id = ?",
         (generation_id,),
     )
+
+
+@dataclass(frozen=True)
+class GcResult:
+    """What a garbage-collection pass removed."""
+
+    removed_units: int
+    removed_artifacts: int
+
+
+def collect_garbage(database: Database) -> GcResult:
+    """Delete units and ANN artifacts not owned by the active generation."""
+    with database.session() as conn:
+        active = active_generation(conn)
+        if active is None:
+            raise IndexingError("no active index generation; run 'evidencelens index'")
+        cursor = conn.execute("DELETE FROM units WHERE generation_id IS NOT ?", (active.id,))
+        removed_units = max(cursor.rowcount, 0)
+        inactive = [
+            str(row["id"])
+            for row in conn.execute("SELECT id FROM index_generations WHERE id != ?", (active.id,))
+        ]
+
+    removed_artifacts = 0
+    for generation_id in inactive:
+        directory = database.index_dir / generation_id
+        if directory.exists():
+            shutil.rmtree(directory)
+            removed_artifacts += 1
+    return GcResult(removed_units=removed_units, removed_artifacts=removed_artifacts)

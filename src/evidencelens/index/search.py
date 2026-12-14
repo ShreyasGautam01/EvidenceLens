@@ -97,20 +97,27 @@ def search_lexical(
     if not unicode_match:
         return []
     trigram_match = _fts_query(_cjk_terms(query))
+    short_cjk = [token for token in _TOKEN.findall(query) if _CJK.search(token) and len(token) < 3]
 
     with database.session() as conn:
         active = active_generation(conn)
         active_id = active.id if active is not None else None
         rows = _query_fts(conn, "units_fts", unicode_match, limit, active_id, collection_id)
-        if not trigram_match:
-            return [_hit(row, -float(row["score"])) for row in rows]
-        trigram_rows = _query_fts(
-            conn, "units_fts_trigram", trigram_match, limit, active_id, collection_id
+        trigram_rows = (
+            _query_fts(conn, "units_fts_trigram", trigram_match, limit, active_id, collection_id)
+            if trigram_match
+            else []
         )
+        like_rows = (
+            _query_like(conn, short_cjk, limit, active_id, collection_id) if short_cjk else []
+        )
+
+    if not trigram_rows and not like_rows:
+        return [_hit(row, -float(row["score"])) for row in rows]
 
     scores: dict[str, float] = {}
     rows_by_id: dict[str, sqlite3.Row] = {}
-    for ranking in (rows, trigram_rows):
+    for ranking in (rows, trigram_rows, like_rows):
         for rank, row in enumerate(ranking, start=1):
             unit_id = str(row["id"])
             rows_by_id.setdefault(unit_id, row)
@@ -146,6 +153,31 @@ def _cjk_terms(query: str) -> str:
     return " ".join(
         token for token in _TOKEN.findall(query) if _CJK.search(token) and len(token) >= 3
     )
+
+
+def _query_like(
+    conn: sqlite3.Connection,
+    terms: list[str],
+    limit: int,
+    active_id: str | None,
+    collection_id: str | None,
+) -> list[sqlite3.Row]:
+    """Substring fallback for 2-character CJK terms (trigram needs 3).
+
+    This is an unindexed scan, deliberately limited to the rare short-CJK
+    case, ordered toward shorter (more specific) units.
+    """
+    clauses = " OR ".join("u.text LIKE ?" for _ in terms)
+    params = [f"%{term}%" for term in terms]
+    return conn.execute(
+        f"SELECT {_COLUMNS}, 0.0 AS score FROM units u"
+        " JOIN documents d ON d.id = u.document_id"
+        f" WHERE ({clauses})"
+        "   AND (? IS NULL OR u.generation_id = ? OR u.generation_id IS NULL)"
+        "   AND (? IS NULL OR d.collection_id = ?)"
+        " ORDER BY length(u.text) LIMIT ?",
+        (*params, active_id, active_id, collection_id, collection_id, limit),
+    ).fetchall()
 
 
 def search_dense(

@@ -27,6 +27,11 @@ class Database:
         """Filesystem location of the database."""
         return self._path
 
+    @property
+    def index_dir(self) -> Path:
+        """Directory for derived index artifacts (ANN, caches)."""
+        return self._path.parent / "indexes"
+
     def exists(self) -> bool:
         """Whether the database file is present."""
         return self._path.exists()
