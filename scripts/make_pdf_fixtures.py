@@ -96,12 +96,26 @@ def sample_paper() -> bytes:
     return build_pdf(pages, "A Study of Retrieval")
 
 
+def two_column_paper() -> bytes:
+    lines: list[Line] = [
+        ("A Two-Column Paper", 72, 740, 16),
+        ("Left column first sentence.", 72, 700, 9),
+        ("Right column first sentence.", 330, 700, 9),
+        ("Left column second sentence.", 72, 686, 9),
+        ("Right column second sentence.", 330, 686, 9),
+        ("Left column third sentence.", 72, 672, 9),
+        ("Right column third sentence.", 330, 672, 9),
+    ]
+    return build_pdf([lines], "A Two-Column Paper")
+
+
 def main() -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
-    encoded = base64.b64encode(sample_paper()).decode("ascii")
-    target = FIXTURES / "sample_paper.pdf.b64"
-    target.write_text(encoded + "\n", encoding="ascii")
-    print(f"wrote {target} ({len(encoded)} base64 chars)")
+    for name, builder in (("sample_paper", sample_paper), ("two_column", two_column_paper)):
+        encoded = base64.b64encode(builder()).decode("ascii")
+        target = FIXTURES / f"{name}.pdf.b64"
+        target.write_text(encoded + "\n", encoding="ascii")
+        print(f"wrote {target} ({len(encoded)} base64 chars)")
 
 
 if __name__ == "__main__":

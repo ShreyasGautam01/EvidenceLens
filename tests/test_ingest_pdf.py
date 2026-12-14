@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from evidencelens.ingest.blocks import BlockKind
-from evidencelens.ingest.pdf import PdfLine, lines_to_blocks
+from evidencelens.ingest.pdf import PdfLine, lines_to_blocks, order_page_lines
 
 
 def _line(
@@ -14,6 +14,8 @@ def _line(
     page: int = 1,
     bold: bool = False,
     page_height: float = 100.0,
+    x0: float = 72.0,
+    x1: float = 200.0,
 ) -> PdfLine:
     return PdfLine(
         text=text,
@@ -23,6 +25,8 @@ def _line(
         page=page,
         bold=bold,
         page_height=page_height,
+        x0=x0,
+        x1=x1,
     )
 
 
@@ -71,3 +75,56 @@ def test_page_change_starts_new_block_and_keeps_pages() -> None:
     assert len(blocks) == 2
     assert blocks[0].page_start == 1
     assert blocks[1].page_start == 2
+
+
+def test_two_column_page_reads_column_wise() -> None:
+    lines = [
+        _line("left one", top=100, x0=72, x1=200),
+        _line("right one", top=100, x0=320, x1=500),
+        _line("left two", top=120, x0=72, x1=200),
+        _line("right two", top=120, x0=320, x1=500),
+        _line("left three", top=140, x0=72, x1=200),
+        _line("right three", top=140, x0=320, x1=500),
+    ]
+    ordered = order_page_lines(lines)
+    assert [line.text for line in ordered] == [
+        "left one",
+        "left two",
+        "left three",
+        "right one",
+        "right two",
+        "right three",
+    ]
+
+
+def test_full_width_title_flushes_columns() -> None:
+    lines = [
+        _line("left one", top=100, x0=72, x1=200),
+        _line("right one", top=100, x0=320, x1=500),
+        _line("Title spanning both", top=50, x0=72, x1=500, size=18),
+        _line("left two", top=120, x0=72, x1=200),
+        _line("right two", top=120, x0=320, x1=500),
+    ]
+    ordered = order_page_lines(lines)
+    assert ordered[0].text == "Title spanning both"
+    assert [line.text for line in ordered[1:]] == [
+        "left one",
+        "left two",
+        "right one",
+        "right two",
+    ]
+
+
+def test_single_column_keeps_vertical_order() -> None:
+    lines = [
+        _line("one", top=0),
+        _line("two", top=20),
+        _line("three", top=40),
+        _line("four", top=60),
+    ]
+    assert [line.text for line in order_page_lines(lines)] == [
+        "one",
+        "two",
+        "three",
+        "four",
+    ]

@@ -8,6 +8,7 @@ numbers are preserved on every block so citations can point at the page.
 
 from __future__ import annotations
 
+import itertools
 import re
 import statistics
 from collections.abc import Sequence
@@ -36,6 +37,8 @@ class PdfLine:
     page: int
     bold: bool = False
     page_height: float = 0.0
+    x0: float = 0.0
+    x1: float = 0.0
 
 
 def _is_heading(line: PdfLine, body_size: float) -> bool:
@@ -102,8 +105,116 @@ def _drop_running_headers(lines: Sequence[PdfLine], page_count: int) -> list[Pdf
     ]
 
 
+def _extract_page_lines(page: pdfplumber.page.Page, number: int) -> list[PdfLine]:
+    """Rebuild text lines from words, splitting where a large gap separates columns.
+
+    pdfplumber's ``extract_text_lines`` merges words on the same baseline across
+    columns into one line. Working from words keeps column boundaries visible.
+    """
+    words = page.extract_words(extra_attrs=["size", "fontname"], keep_blank_chars=False)
+    if not words:
+        return []
+
+    page_width = float(page.width)
+    column_gap = max(20.0, 0.04 * page_width)
+
+    groups: list[list[dict[str, Any]]] = []
+    for word in sorted(words, key=lambda item: (float(item["top"]), float(item["x0"]))):
+        if groups and abs(float(word["top"]) - float(groups[-1][0]["top"])) <= 2.0:
+            groups[-1].append(word)
+        else:
+            groups.append([word])
+
+    lines: list[PdfLine] = []
+    for group in groups:
+        group.sort(key=lambda item: float(item["x0"]))
+        segments: list[list[dict[str, Any]]] = [[group[0]]]
+        for previous, word in itertools.pairwise(group):
+            if float(word["x0"]) - float(previous["x1"]) > column_gap:
+                segments.append([word])
+            else:
+                segments[-1].append(word)
+
+        for segment in segments:
+            text = str(segment[0]["text"])
+            for previous, word in itertools.pairwise(segment):
+                gap = float(word["x0"]) - float(previous["x1"])
+                text += (" " if gap > 0.5 else "") + str(word["text"])
+            sizes = [float(word.get("size", 0.0)) for word in segment]
+            fonts = [str(word.get("fontname", "")) for word in segment]
+            lines.append(
+                PdfLine(
+                    text=text,
+                    size=max(sizes, default=0.0),
+                    top=min(float(word["top"]) for word in segment),
+                    bottom=max(float(word["bottom"]) for word in segment),
+                    page=number,
+                    bold=any("bold" in font.lower() for font in fonts),
+                    page_height=float(page.height),
+                    x0=min(float(word["x0"]) for word in segment),
+                    x1=max(float(word["x1"]) for word in segment),
+                )
+            )
+    return lines
+
+
 def _header_key(text: str) -> str:
     return re.sub(r"\d+", "#", text.strip().lower())
+
+
+def order_page_lines(lines: Sequence[PdfLine]) -> list[PdfLine]:
+    """Order lines column-wise when a page clearly has multiple columns.
+
+    PDF text order can interleave columns. Lines are clustered by their left
+    edge; a large enough gap with lines on both sides defines two columns.
+    Full-width lines (titles, captions) flush the columns and keep their
+    vertical position.
+    """
+    if len(lines) < 4:
+        return sorted(lines, key=lambda line: (line.top, line.x0))
+
+    ordered = sorted(lines, key=lambda line: (line.top, line.x0))
+    left_edge = min(line.x0 for line in ordered)
+    right_edge = max(line.x1 for line in ordered)
+    width = max(right_edge - left_edge, 1.0)
+
+    starts = sorted({round(line.x0, 1) for line in ordered})
+    gap = 0.0
+    split: float | None = None
+    for first, second in itertools.pairwise(starts):
+        if second - first > gap:
+            gap = second - first
+            split = (first + second) / 2
+    if split is None or gap < 0.12 * width:
+        return ordered
+
+    left_count = sum(1 for line in ordered if line.x0 < split)
+    right_count = len(ordered) - left_count
+    if min(left_count, right_count) < max(2, len(ordered) * 0.15):
+        return ordered
+
+    right_column_start = min(line.x0 for line in ordered if line.x0 >= split)
+
+    output: list[PdfLine] = []
+    left: list[PdfLine] = []
+    right: list[PdfLine] = []
+
+    def flush() -> None:
+        output.extend(left)
+        output.extend(right)
+        left.clear()
+        right.clear()
+
+    for line in ordered:
+        if line.x0 < split < line.x1 and line.x1 > right_column_start:
+            flush()
+            output.append(line)
+        elif line.x0 < split:
+            left.append(line)
+        else:
+            right.append(line)
+    flush()
+    return output
 
 
 def _join_lines(lines: Sequence[str]) -> str:
@@ -186,21 +297,7 @@ def parse_pdf(path: Path) -> ParsedDocument:
             metadata: dict[str, Any] = dict(pdf.metadata or {})
             lines: list[PdfLine] = []
             for number, page in enumerate(pdf.pages, start=1):
-                for extracted in page.extract_text_lines():
-                    chars = extracted.get("chars") or []
-                    sizes = [float(char.get("size", 0.0)) for char in chars]
-                    fonts = [str(char.get("fontname", "")) for char in chars]
-                    lines.append(
-                        PdfLine(
-                            text=str(extracted.get("text", "")),
-                            size=max(sizes, default=0.0),
-                            top=float(extracted.get("top", 0.0)),
-                            bottom=float(extracted.get("bottom", 0.0)),
-                            page=number,
-                            bold=any("bold" in font.lower() for font in fonts),
-                            page_height=float(page.height),
-                        )
-                    )
+                lines.extend(order_page_lines(_extract_page_lines(page, number)))
     except Exception as exc:  # pdfplumber surfaces many low-level error types
         raise IngestionError(f"cannot parse PDF '{path.name}': {exc}") from exc
 
