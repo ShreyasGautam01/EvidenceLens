@@ -55,6 +55,11 @@ def configure_logging(level: LogLevel | str = LogLevel.INFO, *, json_output: boo
         root.removeHandler(existing)
     root.addHandler(_build_handler(json_output))
 
+    # Third-party request loggers are noisy at INFO and can leak request URLs
+    # into the console. Application logs remain at the configured level.
+    for noisy in ("httpx", "httpcore", "urllib3", "huggingface_hub"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
 
 def get_logger(name: str) -> logging.Logger:
     """Return the named logger."""

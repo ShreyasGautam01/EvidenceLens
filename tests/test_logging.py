@@ -30,3 +30,12 @@ def test_configure_logging_replaces_handlers_and_sets_level() -> None:
         assert len(root.handlers) == 1
     finally:
         configure_logging("INFO")
+
+
+def test_third_party_request_loggers_are_quieted() -> None:
+    try:
+        configure_logging("INFO")
+        assert logging.getLogger("httpx").level == logging.WARNING
+        assert logging.getLogger("httpcore").level == logging.WARNING
+    finally:
+        configure_logging("INFO")
