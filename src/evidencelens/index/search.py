@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from evidencelens.errors import RetrievalError
+from evidencelens.index.ann import load_ann_index
 from evidencelens.index.embedding import Embedder
 from evidencelens.index.generations import active_generation
 from evidencelens.index.vector_index import ExactNumpyIndex
@@ -169,6 +170,36 @@ def search_dense(
                 "active index was built with a different embedding configuration"
                 f" ({active.embedding_model}); run 'evidencelens index --rebuild'"
             )
+
+    # The ANN artifact cannot apply a collection filter, so filtered queries
+    # always use the exact path.
+    if collection_id is None:
+        ann = load_ann_index(database, active)
+        if ann is not None:
+            # ANN generates candidates; exact rescoring restores precision.
+            # HNSW top-k recall degrades on high-dimensional data, but its
+            # recall@candidate_k is much higher than its recall@k.
+            candidate_k = max(limit * 10, 100)
+            ranked = ann.search(query_vector, candidate_k)
+            if ranked:
+                candidate_ids = [unit_id for unit_id, _ in ranked]
+                placeholders = ",".join("?" for _ in candidate_ids)
+                with database.session() as conn:
+                    ann_rows = conn.execute(
+                        f"SELECT {_COLUMNS}, u.embedding FROM units u"
+                        f" WHERE u.id IN ({placeholders})",
+                        candidate_ids,
+                    ).fetchall()
+                rescored: list[tuple[float, sqlite3.Row]] = []
+                for row in ann_rows:
+                    vector = np.frombuffer(row["embedding"], dtype=np.float32)
+                    if vector.shape != query_vector.shape:
+                        continue
+                    rescored.append((float(np.dot(vector, query_vector)), row))
+                rescored.sort(key=lambda item: item[0], reverse=True)
+                return [_hit(row, score) for score, row in rescored[:limit]]
+
+    with database.session() as conn:
         rows = conn.execute(
             f"SELECT {_COLUMNS}, u.embedding FROM units u"
             " JOIN documents d ON d.id = u.document_id"

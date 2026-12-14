@@ -23,22 +23,30 @@ Real-text corpus, `scripts/benchmark.py`:
 | 4100 | 2.51 s | 107.91 s | 65.3 / 80.6 ms | 18.2 / 27.9 ms | 125.7 / 160.8 ms |
 
 Synthetic-vector probe, `scripts/scale_probe.py` (random normalized vectors inserted
-directly; query embedding is real and included):
+directly; query embedding is real and included). Exact scan vs HNSW candidates
+(`efSearch=1024`) with exact rescoring:
 
-| Units | Dense p50 | Dense p95 | Database size |
-|---|---|---|---|
-| 10,000 | 299.1 ms | 362.6 ms | 21.7 MB |
-| 50,000 | 891.4 ms | 1039.7 ms | 107.9 MB |
-| 100,000 | 1501.2 ms | 1717.8 ms | 215.9 MB |
+| Units | Exact p50 / p95 | ANN p50 / p95 | Recall@10 | Database | ANN artifact |
+|---|---|---|---|---|---|
+| 10,000 | 108.9 / 153.8 ms | 16.2 / 19.8 ms | 1.000 | 21.7 MB | 17.4 MB |
+| 50,000 | 497.0 / 551.9 ms | 22.4 / 26.9 ms | 0.990 | 107.9 MB | 86.9 MB |
+| 100,000 | 814.5 / 876.6 ms | 26.7 / 30.7 ms | 0.925 | 215.9 MB | 173.9 MB |
+
+Absolute exact timings vary 20-40% between runs (OS cache, machine load); the
+within-run ANN/exact ratio is the meaningful number.
 
 ## Interpretation
 
-- **Query embedding is roughly constant** (~20 ms). The remaining dense-search time
-  is the exact vector scan, which grows linearly with corpus size.
-- **The ANN trigger from [ADR-0003](decisions/0003-exact-vector-search.md) is crossed**:
-  dense p95 exceeds 500 ms between 10k and 50k units. An approximate index must now be
-  added behind the `VectorIndex` port and compared against this exact baseline for
-  recall loss.
+- **Query embedding is roughly constant** (~20 ms). The rest of exact dense search is
+  a linear scan; ANN replaces it with a graph search plus exact rescoring.
+- **ANN is a 30-40x speedup at 50k-100k units** with 92.5-100% recall@10. Recall here
+  is measured on deliberately worst-case random vectors; real embeddings cluster and
+  are expected to be at least as HNSW-friendly, but that has not been measured.
+- **Exact rescoring is essential.** Pure HNSW top-10 recall collapsed at scale
+  (0.46 at 100k); ANN is used to generate candidates and the final ranking is computed
+  exactly from their stored vectors.
+- **Collection-filtered queries use the exact path**, because the ANN artifact cannot
+  apply a metadata filter.
 - **Embedding dominates indexing** (~38 units/s on CPU). Incremental re-indexing
   reuses embeddings for unchanged units, so growing a corpus costs only new content.
 - **Lexical search** also grows with the corpus (FTS5 ranking plus the join and

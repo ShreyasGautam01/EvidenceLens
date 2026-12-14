@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     chunk_target_tokens: int = Field(default=320, ge=64, le=2048)
     retrieval_candidates: int = Field(default=50, ge=5, le=500)
+    ann_min_units: int = Field(default=10_000, ge=0)
 
     # Generation provider. Secrets are wrapped so they never appear in
     # logs or reprs.

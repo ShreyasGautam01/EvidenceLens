@@ -30,6 +30,7 @@ class IndexGeneration:
     normalization: str
     created_at: str
     is_active: bool
+    units_revision: int = 0
 
 
 def _from_row(row: sqlite3.Row) -> IndexGeneration:
@@ -42,6 +43,7 @@ def _from_row(row: sqlite3.Row) -> IndexGeneration:
         normalization=str(row["normalization"]),
         created_at=str(row["created_at"]),
         is_active=bool(row["is_active"]),
+        units_revision=int(row["units_revision"]),
     )
 
 
@@ -135,4 +137,12 @@ def record_dimension(conn: sqlite3.Connection, generation_id: str, dimension: in
     conn.execute(
         "UPDATE index_generations SET dimension = ? WHERE id = ? AND dimension IS NULL",
         (dimension, generation_id),
+    )
+
+
+def bump_units_revision(conn: sqlite3.Connection, generation_id: str) -> None:
+    """Invalidate any ANN artifact for a generation after a unit write."""
+    conn.execute(
+        "UPDATE index_generations SET units_revision = units_revision + 1 WHERE id = ?",
+        (generation_id,),
     )

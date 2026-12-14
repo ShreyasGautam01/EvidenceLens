@@ -18,6 +18,7 @@ from evidencelens.index.embedding import Embedder
 from evidencelens.index.generations import (
     activate_generation,
     active_generation,
+    bump_units_revision,
     ensure_generation,
     get_generation,
     record_dimension,
@@ -210,6 +211,8 @@ class Indexer:
 
             if vectors and generation_id is not None:
                 record_dimension(conn, generation_id, len(vectors[0]))
+            if generation_id is not None:
+                bump_units_revision(conn, generation_id)
 
         return IndexResult(
             document_id=document_id,

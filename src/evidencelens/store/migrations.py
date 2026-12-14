@@ -252,6 +252,12 @@ END;
 INSERT INTO units_fts_trigram(units_fts_trigram) VALUES('rebuild');
 """
 
+_V8_SQL = """
+-- Cheap ANN-artifact freshness: bumped whenever units of a generation are
+-- written, so loading an artifact never needs to scan the units table.
+ALTER TABLE index_generations ADD COLUMN units_revision INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core document model, FTS index and traces", _V1_SQL),
     Migration(2, "store normalized document text", _V2_SQL),
@@ -260,6 +266,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(5, "page maps and persisted blocks", _V5_SQL),
     Migration(6, "conversations and turns", _V6_SQL),
     Migration(7, "trigram lexical index for CJK", _V7_SQL),
+    Migration(8, "ANN freshness revision", _V8_SQL),
 )
 
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

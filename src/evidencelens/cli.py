@@ -39,6 +39,7 @@ from evidencelens.generate.cache import CachingLLM
 from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
 from evidencelens.generate.profiles import get_profile
 from evidencelens.index import FastEmbedEmbedder, Indexer, search_dense, search_lexical
+from evidencelens.index.ann import maybe_build_ann_index
 from evidencelens.index.generations import active_generation
 from evidencelens.ingest import Ingestor
 from evidencelens.logging import configure_logging
@@ -321,6 +322,9 @@ def index(
         bool,
         typer.Option("--rebuild", help="Rebuild the whole corpus in a new embedding generation."),
     ] = False,
+    no_ann: Annotated[
+        bool, typer.Option("--no-ann", help="Skip building the ANN index artifact.")
+    ] = False,
 ) -> None:
     """Chunk and index documents for retrieval."""
     settings = _settings(ctx)
@@ -332,12 +336,15 @@ def index(
 
     embedder = None if no_embeddings else FastEmbedEmbedder(settings.embedding_model)
     indexer = Indexer(database, embedder, target_tokens=settings.chunk_target_tokens)
+    ann_path = None
     try:
         if document_ids:
             ids = _resolve_document_ids(database, document_ids)
             results = [indexer.index_document(document_id) for document_id in ids]
         else:
             results = indexer.index_all(rebuild=rebuild)
+            if not no_embeddings and not no_ann:
+                ann_path = maybe_build_ann_index(database, min_units=settings.ann_min_units)
     except EvidenceLensError as exc:
         _fail(str(exc))
 
@@ -350,6 +357,8 @@ def index(
             f"indexed {result.document_id}: {result.units} units"
             f" ({result.embedded} embedded, {result.reused} reused){generation}"
         )
+    if ann_path is not None:
+        console.print(f"ann index: {ann_path}")
 
 
 @app.command()
