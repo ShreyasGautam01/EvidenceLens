@@ -273,7 +273,21 @@ def _split_span(content: str, start: int, end: int, target_tokens: int) -> list[
         group_end = word_end
     if group_start is not None:
         pieces.append((start + group_start, start + group_end))
-    return pieces
+
+    # Last resort: an unbroken token longer than the budget is split by
+    # characters so no chunk can exceed the target without limit.
+    final: list[tuple[int, int]] = []
+    for piece_start, piece_end in pieces:
+        if estimate_tokens(content[piece_start:piece_end]) <= target_tokens:
+            final.append((piece_start, piece_end))
+            continue
+        max_chars = max(target_tokens * 4, 1)
+        cursor = piece_start
+        while cursor < piece_end:
+            end = min(cursor + max_chars, piece_end)
+            final.append((cursor, end))
+            cursor = end
+    return final
 
 
 def _pack(

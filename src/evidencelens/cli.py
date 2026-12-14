@@ -746,14 +746,16 @@ def eval_run(
     for result in report.results:
         table.add_row(
             result.config.name,
-            f"{result.recall:.3f}",
-            f"{result.precision:.3f}",
-            f"{result.ndcg:.3f}",
-            f"{result.mrr:.3f}",
-            f"{result.diversity:.3f}",
-            f"{result.source_coverage:.3f}",
+            f"{result.recall:.3f}" if result.evaluated else "n/a",
+            f"{result.precision:.3f}" if result.evaluated else "n/a",
+            f"{result.ndcg:.3f}" if result.evaluated else "n/a",
+            f"{result.mrr:.3f}" if result.evaluated else "n/a",
+            f"{result.diversity:.3f}" if result.evaluated else "n/a",
+            f"{result.source_coverage:.3f}" if result.evaluated else "n/a",
         )
     console.print(table)
+    if any(result.evaluated == 0 for result in report.results):
+        console.print("[yellow]warning:[/yellow] some configs evaluated no labeled questions")
 
     if output is not None:
         output.mkdir(parents=True, exist_ok=True)
@@ -822,8 +824,14 @@ def eval_answers(
     table.add_row("mean correctness", f"{report.mean_correctness:.3f}")
     table.add_row("citation precision", f"{report.citation_precision:.3f}")
     table.add_row("citation recall", f"{report.citation_recall:.3f}")
-    table.add_row("abstention precision", f"{report.abstention_precision:.3f}")
-    table.add_row("abstention recall", f"{report.abstention_recall:.3f}")
+    table.add_row(
+        "abstention precision",
+        "n/a" if report.abstention_precision is None else f"{report.abstention_precision:.3f}",
+    )
+    table.add_row(
+        "abstention recall",
+        "n/a" if report.abstention_recall is None else f"{report.abstention_recall:.3f}",
+    )
     table.add_row("coverage", f"{report.coverage:.3f}")
     table.add_row("risk at coverage", f"{report.risk:.3f}")
     console.print(table)

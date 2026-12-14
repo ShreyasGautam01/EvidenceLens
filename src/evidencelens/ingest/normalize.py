@@ -21,6 +21,7 @@ def normalize_block(text: str, *, preserve_layout: bool = False) -> str:
     are collapsed and blank edges removed.
     """
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00ad", "")
+    text = text.replace("\ufeff", "")
     text = unicodedata.normalize("NFC", text)
 
     if preserve_layout:

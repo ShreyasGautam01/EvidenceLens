@@ -94,6 +94,32 @@ def test_hits_carry_exact_spans(database: Database) -> None:
     assert document["content"][hits[0].char_start : hits[0].char_end] == hits[0].text
 
 
+def test_lexical_search_handles_non_latin_terms(tmp_path: Path) -> None:
+    database = Database(tmp_path / "unicode" / "evidencelens.db")
+    database.initialize()
+    source = tmp_path / "unicode.md"
+    source.write_text(
+        "# Note\n\nمرحبا بالعالم and café\n",  # noqa: RUF001 - intentional non-Latin text
+        encoding="utf-8",
+    )
+    ingested = Ingestor(database).ingest_path(source)
+    Indexer(database, None, target_tokens=32).index_document(ingested.document_id)
+
+    assert search_lexical(database, "مرحبا", limit=5)
+    assert search_lexical(database, "café", limit=5)
+
+
+def test_lexical_search_matches_cjk_prefix(tmp_path: Path) -> None:
+    database = Database(tmp_path / "cjk" / "evidencelens.db")
+    database.initialize()
+    source = tmp_path / "cjk.md"
+    source.write_text("# 标题\n\n中文检索测试。\n", encoding="utf-8")
+    ingested = Ingestor(database).ingest_path(source)
+    Indexer(database, None, target_tokens=32).index_document(ingested.document_id)
+
+    assert search_lexical(database, "中文检索", limit=5)
+
+
 def test_reranker_receives_breadcrumb_context(database: Database) -> None:
     reranker = KeywordReranker()
     retriever = HybridRetriever(database, BagOfWordsEmbedder(VOCABULARY), reranker)

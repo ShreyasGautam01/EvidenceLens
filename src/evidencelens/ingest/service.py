@@ -59,7 +59,7 @@ def parse_file(path: Path) -> ParsedDocument:
     if document_format is DocumentFormat.PDF:
         return parse_pdf(path)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise IngestionError(f"cannot read '{path}': {exc}") from exc
     if document_format is DocumentFormat.MARKDOWN:
@@ -125,6 +125,11 @@ class Ingestor:
             raise IngestionError(f"file not found: {path}")
 
         parsed = parse_file(source)
+        if not parsed.text.strip():
+            raise IngestionError(
+                f"document contains no extractable text: {path}"
+                " (scanned PDFs require OCR, which is not supported)"
+            )
         document_format = detect_format(source)
         digest = content_hash(parsed.text)
         collection_id = stable_id("col", self._collection)

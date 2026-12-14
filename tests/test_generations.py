@@ -10,7 +10,7 @@ import pytest
 from evidencelens.errors import IndexingError, RetrievalError
 from evidencelens.index.generations import active_generation
 from evidencelens.index.indexer import Indexer
-from evidencelens.index.search import search_dense
+from evidencelens.index.search import search_dense, search_lexical
 from evidencelens.ingest.service import Ingestor
 from evidencelens.store.database import Database
 from evidencelens.store.migrations import MIGRATIONS, apply_migrations
@@ -33,8 +33,8 @@ def database(tmp_path: Path) -> Database:
     return database
 
 
-def _ingest(database: Database, text: str = DOCUMENT):
-    source = database.path.parent / "doc.md"
+def _ingest(database: Database, text: str = DOCUMENT, name: str = "doc.md"):
+    source = database.path.parent / name
     source.write_text(text, encoding="utf-8")
     return Ingestor(database).ingest_path(source)
 
@@ -130,3 +130,21 @@ def test_legacy_generation_requires_rebuild(tmp_path: Path) -> None:
 
     with pytest.raises(RetrievalError):
         search_dense(database, BagOfWordsEmbedder(VOCABULARY), "text")
+
+
+def test_lexical_only_units_stay_searchable_after_embedding_one_document(
+    database: Database,
+) -> None:
+    first = _ingest(database, "# Alpha\n\nalpha retrieval text\n", "alpha.md")
+    second = _ingest(database, "# Beta\n\nbeta fusion text\n", "beta.md")
+    Indexer(database, None, target_tokens=16).index_document(first.document_id)
+    Indexer(database, None, target_tokens=16).index_document(second.document_id)
+
+    # Indexing a single document with embeddings creates a generation; units
+    # from the lexical-only index must not disappear from lexical search.
+    Indexer(database, BagOfWordsEmbedder(VOCABULARY), target_tokens=16).index_document(
+        first.document_id
+    )
+
+    assert search_lexical(database, "alpha", 5)
+    assert search_lexical(database, "beta", 5)

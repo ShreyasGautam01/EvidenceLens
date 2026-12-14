@@ -62,3 +62,21 @@ def test_unclosed_code_fence_is_tolerated() -> None:
     document = parse_markdown("```\ncode without end")
     assert document.blocks[-1].kind is BlockKind.CODE
     assert document.blocks[-1].text == "code without end"
+
+
+def test_utf8_bom_does_not_break_headings(tmp_path) -> None:
+    from evidencelens.ingest.service import parse_file
+
+    source = tmp_path / "bom.md"
+    source.write_text("\ufeff# Title\n\nBody.\n", encoding="utf-8")
+    document = parse_file(source)
+    assert document.blocks[0].kind is BlockKind.HEADING
+    assert document.blocks[0].text == "Title"
+
+
+def test_setext_headings() -> None:
+    document = parse_markdown("Title\n=====\n\nSub\n---\n\nBody\n")
+    headings = [
+        (block.text, block.level) for block in document.blocks if block.kind is BlockKind.HEADING
+    ]
+    assert headings == [("Title", 1), ("Sub", 2)]

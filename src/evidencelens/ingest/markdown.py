@@ -14,11 +14,27 @@ from evidencelens.ingest.blocks import BlockKind, ParsedDocument, RawBlock, asse
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _TABLE_SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
 _FENCE = ("```", "~~~")
+_SETEXT_BLOCKED = ("#", "|", ">", "-", "*", "+", "```", "~~~")
 
 
 def _is_table_separator(line: str) -> bool:
     stripped = line.strip()
     return bool(_TABLE_SEPARATOR.match(stripped)) and "-" in stripped
+
+
+def _setext_level(lines: list[str], index: int) -> int | None:
+    """Level of a setext heading (text underlined by === or ---), if any."""
+    if index + 1 >= len(lines):
+        return None
+    current = lines[index].strip()
+    if not current or current.startswith(_SETEXT_BLOCKED):
+        return None
+    underline = lines[index + 1].strip()
+    if re.fullmatch(r"=+", underline):
+        return 1
+    if re.fullmatch(r"-+", underline):
+        return 2
+    return None
 
 
 def parse_markdown(text: str) -> ParsedDocument:
@@ -53,6 +69,14 @@ def parse_markdown(text: str) -> ParsedDocument:
                 title = heading_text
             raw.append(RawBlock(BlockKind.HEADING, heading_text, level=len(heading.group(1))))
             i += 1
+            continue
+
+        setext_level = _setext_level(lines, i)
+        if setext_level is not None:
+            if title is None:
+                title = stripped
+            raw.append(RawBlock(BlockKind.HEADING, stripped, level=setext_level))
+            i += 2
             continue
 
         if stripped.startswith("|") and i + 1 < len(lines) and _is_table_separator(lines[i + 1]):

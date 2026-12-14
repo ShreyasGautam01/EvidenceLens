@@ -90,6 +90,13 @@ def test_missing_file_is_rejected(tmp_path: Path) -> None:
         Ingestor(database).ingest_path(tmp_path / "absent.md")
 
 
+def test_empty_document_is_rejected(tmp_path: Path) -> None:
+    source = tmp_path / "empty.md"
+    source.write_text("   \n\n\t\n", encoding="utf-8")
+    with pytest.raises(IngestionError, match="no extractable text"):
+        Ingestor(_database(tmp_path)).ingest_path(source)
+
+
 def test_ingest_persists_blocks_and_page_map(tmp_path: Path) -> None:
     source = tmp_path / "paper.md"
     source.write_text("# Title\n\nBody paragraph.\n\n## Sub\n\nMore.\n", encoding="utf-8")

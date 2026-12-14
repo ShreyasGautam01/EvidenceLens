@@ -23,7 +23,8 @@ from evidencelens.index.generations import active_generation
 from evidencelens.index.vector_index import ExactNumpyIndex
 from evidencelens.store.database import Database
 
-_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+_TOKEN = re.compile(r"\w+", re.UNICODE)
+_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
 _COLUMNS = (
     "u.id, u.document_id, u.text, u.breadcrumb, u.char_start, u.char_end, u.page_start, u.page_end"
@@ -46,11 +47,22 @@ class SearchHit:
 
 
 def _fts_query(query: str) -> str:
-    """Turn free text into a safe FTS5 query of quoted terms (OR-joined)."""
+    """Turn free text into a safe FTS5 query of quoted terms (OR-joined).
+
+    CJK text has no whitespace, so a whole run becomes one FTS token; prefix
+    matching lets a query match the beginning of that run. Mid-run matching
+    would need a CJK-aware tokenizer (e.g. trigram) and is out of scope.
+    """
     tokens = _TOKEN.findall(query)
     if not tokens:
         return ""
-    return " OR ".join(f'"{token}"' for token in tokens)
+    terms = []
+    for token in tokens:
+        term = f'"{token}"'
+        if _CJK.search(token):
+            term += "*"
+        terms.append(term)
+    return " OR ".join(terms)
 
 
 def _hit(row: sqlite3.Row, score: float) -> SearchHit:
@@ -87,7 +99,7 @@ def search_lexical(
             " JOIN units u ON u.rowid = units_fts.rowid"
             " JOIN documents d ON d.id = u.document_id"
             " WHERE units_fts MATCH ?"
-            "   AND (? IS NULL OR u.generation_id = ?)"
+            "   AND (? IS NULL OR u.generation_id = ? OR u.generation_id IS NULL)"
             "   AND (? IS NULL OR d.collection_id = ?)"
             " ORDER BY score LIMIT ?",
             (match, active_id, active_id, collection_id, collection_id, limit),

@@ -122,8 +122,8 @@ class AnswerReport:
     mean_correctness: float
     citation_precision: float
     citation_recall: float
-    abstention_precision: float
-    abstention_recall: float
+    abstention_precision: float | None
+    abstention_recall: float | None
     coverage: float
     risk: float
     tier_risk: dict[str, tuple[float, float]]
@@ -137,8 +137,8 @@ class AnswerReport:
             f"| mean correctness | {self.mean_correctness:.3f} |",
             f"| citation precision | {self.citation_precision:.3f} |",
             f"| citation recall | {self.citation_recall:.3f} |",
-            f"| abstention precision | {self.abstention_precision:.3f} |",
-            f"| abstention recall | {self.abstention_recall:.3f} |",
+            f"| abstention precision | {_format_optional(self.abstention_precision)} |",
+            f"| abstention recall | {_format_optional(self.abstention_recall)} |",
             f"| coverage | {self.coverage:.3f} |",
             f"| risk (at coverage) | {self.risk:.3f} |",
             "",
@@ -201,6 +201,10 @@ def evaluate_answers(
     return _summarize(scores)
 
 
+def _format_optional(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.3f}"
+
+
 def _summarize(scores: list[AnswerScore]) -> AnswerReport:
     answered = [score for score in scores if not score.abstained]
     abstained = [score for score in scores if score.abstained]
@@ -227,8 +231,8 @@ def _summarize(scores: list[AnswerScore]) -> AnswerReport:
         mean_correctness=mean([float(score.correctness) for score in answerable]),
         citation_precision=mean([score.citation_precision for score in answerable]),
         citation_recall=mean([score.citation_recall for score in answerable]),
-        abstention_precision=(len(correct_abstentions) / len(abstained) if abstained else 0.0),
-        abstention_recall=(len(correct_abstentions) / len(unanswerable) if unanswerable else 0.0),
+        abstention_precision=(len(correct_abstentions) / len(abstained) if abstained else None),
+        abstention_recall=(len(correct_abstentions) / len(unanswerable) if unanswerable else None),
         coverage=len(answered) / len(scores) if scores else 0.0,
         risk=len(errors) / len(answered) if answered else 0.0,
         tier_risk=tiers,

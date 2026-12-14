@@ -156,4 +156,5 @@ CI runs the same checks on every push to `main` and on pull requests.
 - [Roadmap](docs/roadmap.md)
 - [Evaluation](docs/evaluation.md)
 - [Benchmarks](docs/benchmarks.md)
+- [Experiment log](docs/experiments/2026-12-14-edge-case-sweep.md)
 - [Examples](examples/README.md)

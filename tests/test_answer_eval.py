@@ -152,3 +152,29 @@ def test_false_abstention_and_confident_error(database: Database) -> None:
     assert report.abstention_recall == 0.0
     assert report.coverage == 0.5
     assert report.risk == 1.0
+
+
+def test_abstention_metrics_are_not_applicable_without_unanswerable_questions(
+    database: Database,
+) -> None:
+    with database.session() as conn:
+        gold_unit = conn.execute("SELECT id FROM units LIMIT 1").fetchone()["id"]
+
+    dataset = EvalDataset(
+        name="answerable-only",
+        questions=(
+            EvalQuestion(
+                id="q1",
+                question="What does retrieval fusion combine?",
+                expected_evidence=(EvidenceLabel(quote="Retrieval fusion combines signals"),),
+            ),
+        ),
+    )
+    answerer = StubAnswerer({dataset.questions[0].question: _answered(gold_unit)})
+    judge = FixedJudge({"q1": JudgeVerdict(3, "correct")})
+
+    report = evaluate_answers(database, dataset, answerer, judge)
+
+    assert report.abstention_precision is None
+    assert report.abstention_recall is None
+    assert "n/a" in report.to_markdown()

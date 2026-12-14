@@ -81,6 +81,17 @@ def test_long_paragraph_is_split() -> None:
     assert all(chunk.token_count <= 32 for chunk in chunks)
 
 
+def test_unbroken_token_is_split_to_budget() -> None:
+    parsed = parse_markdown("# H\n\n" + "x" * 5000)
+    sections = build_sections(parsed, document_id="d", document_title="T")
+    chunks = chunk_document(
+        document_id="d", content=parsed.text, sections=sections, target_tokens=32
+    )
+    assert chunks
+    assert all(chunk.token_count <= 32 for chunk in chunks)
+    assert "".join(chunk.text for chunk in chunks).replace("H", "") == "x" * 5000
+
+
 def test_breadcrumbs_follow_the_section_path() -> None:
     _, _, chunks = _chunks()
     details = [chunk for chunk in chunks if "Details" in chunk.breadcrumb]

@@ -99,6 +99,7 @@ def test_report_structure_and_metric_ranges(database: Database) -> None:
         ):
             assert 0.0 <= value <= 1.0
         assert len(result.questions) == 2
+        assert result.evaluated == 2
     assert "| config |" in report.to_markdown()
     assert '"results"' in report.to_json()
 
@@ -165,3 +166,20 @@ def test_mmr_changes_selection_and_increases_diversity(tmp_path: Path) -> None:
     plain, with_mmr = report.results
     assert plain.questions[0].retrieved != with_mmr.questions[0].retrieved
     assert with_mmr.questions[0].diversity > plain.questions[0].diversity
+
+
+def test_unanswerable_only_dataset_reports_no_evaluation(database: Database) -> None:
+    dataset = EvalDataset(
+        name="unanswerable",
+        questions=(EvalQuestion(id="q1", question="no such thing?", answerable=False),),
+    )
+    report = run_ablation(
+        database,
+        dataset,
+        BagOfWordsEmbedder(VOCABULARY),
+        configs=(RetrievalConfig("lexical", mode="lexical"),),
+    )
+    result = report.results[0]
+    assert result.evaluated == 0
+    assert result.questions == ()
+    assert "n/a" in report.to_markdown()

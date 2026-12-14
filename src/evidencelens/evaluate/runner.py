@@ -88,7 +88,12 @@ class ConfigResult:
     source_coverage: float
     recall_ci: tuple[float, float]
     ndcg_ci: tuple[float, float]
+    evaluated: int
     questions: tuple[QuestionScore, ...]
+
+
+def _format_metric(value: float, evaluated: int) -> str:
+    return f"{value:.3f}" if evaluated else "n/a"
 
 
 @dataclass(frozen=True)
@@ -122,11 +127,14 @@ class AblationReport:
         ]
         lines.extend(
             f"| {result.config.name}"
-            f" | {result.recall:.3f} [{result.recall_ci[0]:.3f}, {result.recall_ci[1]:.3f}]"
-            f" | {result.precision:.3f}"
-            f" | {result.ndcg:.3f} [{result.ndcg_ci[0]:.3f}, {result.ndcg_ci[1]:.3f}]"
-            f" | {result.mrr:.3f} | {result.diversity:.3f}"
-            f" | {result.source_coverage:.3f} |"
+            f" | {_format_metric(result.recall, result.evaluated)}"
+            f" [{result.recall_ci[0]:.3f}, {result.recall_ci[1]:.3f}]"
+            f" | {_format_metric(result.precision, result.evaluated)}"
+            f" | {_format_metric(result.ndcg, result.evaluated)}"
+            f" [{result.ndcg_ci[0]:.3f}, {result.ndcg_ci[1]:.3f}]"
+            f" | {_format_metric(result.mrr, result.evaluated)}"
+            f" | {_format_metric(result.diversity, result.evaluated)}"
+            f" | {_format_metric(result.source_coverage, result.evaluated)} |"
             for result in self.results
         )
         return "\n".join(lines) + "\n"
@@ -275,6 +283,7 @@ def run_ablation(
                 source_coverage=mean(coverages),
                 recall_ci=bootstrap_ci(recalls),
                 ndcg_ci=bootstrap_ci(ndcgs),
+                evaluated=len(question_scores),
                 questions=tuple(question_scores),
             )
         )
