@@ -32,6 +32,13 @@ directly; query embedding is real and included). Exact scan vs HNSW candidates
 | 50,000 | 497.0 / 551.9 ms | 22.4 / 26.9 ms | 0.990 | 107.9 MB | 86.9 MB |
 | 100,000 | 814.5 / 876.6 ms | 26.7 / 30.7 ms | 0.925 | 215.9 MB | 173.9 MB |
 
+Real-text corpus (120 synthetic Markdown documents embedded with the real model,
+4920 units), `scripts/scale_probe.py --real`:
+
+| Units | Exact p50 / p95 | ANN p50 / p95 | Recall@10 | ANN artifact |
+|---|---|---|---|---|
+| 4920 | 202.5 / 246.8 ms | 46.0 / 79.3 ms | 0.990 | 8.6 MB |
+
 Absolute exact timings vary 20-40% between runs (OS cache, machine load); the
 within-run ANN/exact ratio is the meaningful number.
 
