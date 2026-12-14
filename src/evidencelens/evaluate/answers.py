@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,6 +21,7 @@ from evidencelens.evaluate.resolution import ResolvedQuestion, resolve_question
 from evidencelens.generate.llm import LLM, Message
 from evidencelens.models.trace import TraceStatus
 from evidencelens.store.database import Database
+from evidencelens.verify.policy import VerificationMode
 
 _JUDGE_PROMPT = (
     "You grade answers to research questions. Return JSON only: "
@@ -236,4 +238,96 @@ def _summarize(scores: list[AnswerScore]) -> AnswerReport:
         coverage=len(answered) / len(scores) if scores else 0.0,
         risk=len(errors) / len(answered) if answered else 0.0,
         tier_risk=tiers,
+    )
+
+
+@dataclass(frozen=True)
+class AnswerConfig:
+    """One answer-pipeline configuration under test."""
+
+    name: str
+    planner: str = "heuristic"
+    verification: VerificationMode = VerificationMode.BASIC
+    mmr: bool = True
+    expand: bool = True
+    multi_hop: bool = True
+    map_reduce: bool = True
+
+
+ANSWER_CONFIGS: dict[str, AnswerConfig] = {
+    "baseline": AnswerConfig("baseline"),
+    "no-verify": AnswerConfig("no-verify", verification=VerificationMode.OFF),
+    "strict": AnswerConfig("strict", verification=VerificationMode.STRICT),
+    "no-expand": AnswerConfig("no-expand", expand=False),
+    "no-mmr": AnswerConfig("no-mmr", mmr=False),
+    "llm-planner": AnswerConfig("llm-planner", planner="llm"),
+}
+
+
+@dataclass(frozen=True)
+class AnswerConfigResult:
+    """One configuration and its answer report."""
+
+    config: AnswerConfig
+    report: AnswerReport
+
+
+@dataclass(frozen=True)
+class AnswerMatrixReport:
+    """Answer-level comparison across pipeline configurations."""
+
+    dataset_name: str
+    split: str
+    llm_model: str
+    judge_model: str
+    top_k: int
+    results: tuple[AnswerConfigResult, ...]
+
+    def to_markdown(self) -> str:
+        lines = [
+            f"# Answer evaluation: {self.dataset_name} ({self.split})",
+            "",
+            f"- LLM: `{self.llm_model}`",
+            f"- judge: `{self.judge_model}`",
+            f"- top-k: {self.top_k}",
+            "",
+            "| config | correctness | citation P | citation R | abstention P"
+            " | abstention R | coverage | risk |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        lines.extend(
+            f"| {result.config.name} | {result.report.mean_correctness:.3f}"
+            f" | {result.report.citation_precision:.3f}"
+            f" | {result.report.citation_recall:.3f}"
+            f" | {_format_optional(result.report.abstention_precision)}"
+            f" | {_format_optional(result.report.abstention_recall)}"
+            f" | {result.report.coverage:.3f} | {result.report.risk:.3f} |"
+            for result in self.results
+        )
+        return "\n".join(lines) + "\n"
+
+
+def evaluate_answer_matrix(
+    database: Database,
+    dataset: EvalDataset,
+    answerer_factory: Callable[[AnswerConfig], Answerer],
+    judge: AnswerJudge,
+    *,
+    configs: Sequence[AnswerConfig],
+    top_k: int = 8,
+    llm_model: str = "unknown",
+    judge_model: str = "unknown",
+) -> AnswerMatrixReport:
+    """Run every configuration and aggregate their answer reports."""
+    results: list[AnswerConfigResult] = []
+    for config in configs:
+        report = evaluate_answers(database, dataset, answerer_factory(config), judge, top_k=top_k)
+        results.append(AnswerConfigResult(config=config, report=report))
+    return AnswerMatrixReport(
+        dataset_name=dataset.name,
+        split=dataset.split,
+        llm_model=llm_model,
+        judge_model=judge_model,
+        top_k=top_k,
+        results=tuple(results),
     )

@@ -143,7 +143,46 @@ specific component.
 - Validate with `evidencelens eval validate DATASET`; resolution errors surface on the
   first `eval run`.
 
-## 9. Known limitations
+## 9. Commands
+
+| Command | What it does |
+|---|---|
+| `eval stats DATASET` | Dataset composition, label density, duplicate quotes |
+| `eval validate DATASET [--corpus]` | Schema validation; `--corpus` resolves every quote against the local index |
+| `eval run DATASET --configs ...` | Retrieval ablation with CIs; `--output` writes JSON + Markdown |
+| `eval answers DATASET --configs ...` | Answer-level matrix (baseline, no-verify, strict, no-expand, no-mmr, llm-planner) |
+| `eval claims DATASET` | Verifier accuracy, macro F1 and confusion matrix on labeled claims |
+
+`eval run` and `eval answers` refuse a `heldout` dataset unless `--allow-heldout` is
+passed, so held-out questions cannot be used for tuning by accident.
+
+## 10. Answer-evaluation matrix
+
+`eval answers` runs each named `AnswerConfig` (planner, verification mode, MMR,
+expansion, multi-hop, map-reduce) over the dataset and reports correctness, citation
+precision/recall, abstention precision/recall, coverage and risk per config. Reports
+record the LLM and judge model names. `--limit N` bounds cost while iterating.
+
+## 11. Claim-level evaluation
+
+```json
+{
+  "name": "claim-support-dev",
+  "answers": [{
+    "id": "A1",
+    "evidence": [{"id": "E1", "text": "..."}],
+    "answer": "...",
+    "claims": [{"text": "...", "citations": ["E1"], "label": "supported"}]
+  }]
+}
+```
+
+Labels are `supported`, `contradicted` or `unsupported`. The loader rejects unknown
+labels, citations to evidence that is not in the answer, and duplicate answer ids.
+The report gives accuracy, per-verdict F1, macro F1 and a confusion matrix. This is
+the metric that decides whether a verifier change is an improvement.
+
+## 12. Known limitations
 
 - No inter-annotator agreement study yet.
 - The LLM judge is uncalibrated; agreement with humans is sampled, not proven.

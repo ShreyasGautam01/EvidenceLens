@@ -58,6 +58,83 @@
       ],
       "required_aspects": ["abstention"],
       "reference_answer": "Confidence drops and the system can abstain."
+    },
+    {
+      "id": "q5",
+      "question": "How do reciprocal rank fusion and cross-encoder reranking differ?",
+      "type": "comparative",
+      "expected_evidence": [
+        {
+          "quote": "fuses the rankings using Reciprocal Rank Fusion",
+          "relevance": 3,
+          "source_uri": "corpus/retrieval.md"
+        },
+        {
+          "quote": "A cross-encoder reranks the fused candidates",
+          "relevance": 3,
+          "source_uri": "corpus/retrieval.md"
+        }
+      ],
+      "required_aspects": ["fusion", "reranking"],
+      "reference_answer": "RRF fuses rankings; the cross-encoder reranks the fused candidates."
+    },
+    {
+      "id": "q6",
+      "question": "How is section context preserved when documents are chunked?",
+      "type": "multi_hop",
+      "expected_evidence": [
+        {
+          "quote": "The section breadcrumb is prepended to the embedded text",
+          "relevance": 3,
+          "source_uri": "corpus/chunking.md"
+        }
+      ],
+      "required_aspects": ["breadcrumb", "embedding context"],
+      "reference_answer": "The section breadcrumb is prepended to the embedded text."
+    },
+    {
+      "id": "q7",
+      "question": "What are the main themes across the corpus?",
+      "type": "aggregative",
+      "expected_evidence": [
+        {
+          "quote": "Reciprocal Rank Fusion needs no score calibration",
+          "relevance": 2,
+          "source_uri": "corpus/retrieval.md"
+        },
+        {
+          "quote": "never cross section boundaries",
+          "relevance": 2,
+          "source_uri": "corpus/chunking.md"
+        },
+        {
+          "quote": "can trigger abstention",
+          "relevance": 2,
+          "source_uri": "corpus/verification.md"
+        }
+      ],
+      "required_aspects": ["retrieval", "chunking", "verification"],
+      "reference_answer": "Hybrid retrieval, structure-aware chunking and claim verification."
+    },
+    {
+      "id": "q8",
+      "question": "Which embedding model was used to train the system?",
+      "type": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "q9",
+      "question": "Which model achieved the highest recall@10 in the results table?",
+      "type": "table",
+      "expected_evidence": [
+        {
+          "quote": "| hybrid | 0.82 | 0.51 |",
+          "relevance": 3,
+          "source_uri": "corpus/tables.md"
+        }
+      ],
+      "required_aspects": ["recall comparison"],
+      "reference_answer": "Hybrid, with recall@10 of 0.82."
     }
   ]
 }

@@ -57,6 +57,45 @@ class EvalDataset:
     schema_version: int = 2
 
 
+@dataclass(frozen=True)
+class DatasetStats:
+    """Composition summary used to judge whether a dataset can decide anything."""
+
+    questions: int
+    answerable: int
+    unanswerable: int
+    evidence_labels: int
+    questions_with_aspects: int
+    average_aspects: float
+    by_type: dict[str, int]
+    duplicate_quotes: int
+
+
+def dataset_stats(dataset: EvalDataset) -> DatasetStats:
+    """Summarize a dataset's coverage and label density."""
+    by_type: dict[str, int] = {}
+    labels = 0
+    aspects = 0
+    quotes: list[str] = []
+    for question in dataset.questions:
+        by_type[question.type] = by_type.get(question.type, 0) + 1
+        labels += len(question.expected_evidence)
+        aspects += len(question.required_aspects)
+        quotes.extend(label.quote for label in question.expected_evidence)
+    answerable = sum(1 for question in dataset.questions if question.answerable)
+    count = len(dataset.questions)
+    return DatasetStats(
+        questions=count,
+        answerable=answerable,
+        unanswerable=count - answerable,
+        evidence_labels=labels,
+        questions_with_aspects=sum(1 for q in dataset.questions if q.required_aspects),
+        average_aspects=aspects / count if count else 0.0,
+        by_type=dict(sorted(by_type.items())),
+        duplicate_quotes=len(quotes) - len(set(quotes)),
+    )
+
+
 class _EvidenceModel(BaseModel):
     quote: str = Field(min_length=1)
     relevance: int = Field(default=2, ge=0, le=3)

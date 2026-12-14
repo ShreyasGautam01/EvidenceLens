@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "example-claims",
+  "answers": [
+    {
+      "id": "A1",
+      "evidence": [
+        {
+          "id": "E1",
+          "text": "Reciprocal Rank Fusion needs no score calibration between retrievers."
+        },
+        {
+          "id": "E2",
+          "text": "The cross encoder scores query and passage together."
+        }
+      ],
+      "answer": "RRF requires no score calibration [E1]. The cross encoder embeds query and passage separately [E2].",
+      "claims": [
+        {
+          "text": "RRF requires no score calibration [E1].",
+          "citations": ["E1"],
+          "label": "supported"
+        },
+        {
+          "text": "The cross encoder embeds query and passage separately [E2].",
+          "citations": ["E2"],
+          "label": "unsupported"
+        }
+      ]
+    }
+  ]
+}

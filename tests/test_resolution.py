@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from evidencelens.errors import EvaluationError
-from evidencelens.evaluate.dataset import EvalQuestion, EvidenceLabel
-from evidencelens.evaluate.resolution import resolve_question
+from evidencelens.evaluate.dataset import EvalDataset, EvalQuestion, EvidenceLabel
+from evidencelens.evaluate.resolution import resolve_question, validate_dataset_against_corpus
 from evidencelens.index.indexer import Indexer
 from evidencelens.ingest.service import Ingestor
 from evidencelens.store.database import Database
@@ -113,3 +113,33 @@ def test_lexical_only_index_resolves(tmp_path: Path) -> None:
 
     question = EvalQuestion(id="q1", question="?", expected_phrases=("Retrieval fusion",))
     assert resolve_question(database, question).grades
+
+
+def test_validate_dataset_against_corpus(database: Database) -> None:
+    dataset = EvalDataset(
+        name="valid",
+        questions=(
+            EvalQuestion(
+                id="q1",
+                question="?",
+                expected_evidence=(EvidenceLabel(quote="Retrieval fusion"),),
+            ),
+        ),
+    )
+    assert validate_dataset_against_corpus(database, dataset) == []
+
+
+def test_validation_collects_all_problems(database: Database) -> None:
+    dataset = EvalDataset(
+        name="invalid",
+        questions=(
+            EvalQuestion(
+                id="q1",
+                question="?",
+                expected_evidence=(EvidenceLabel(quote="missing one"),),
+            ),
+            EvalQuestion(id="q2", question="?", expected_phrases=("missing two",)),
+        ),
+    )
+    issues = validate_dataset_against_corpus(database, dataset)
+    assert [issue.question_id for issue in issues] == ["q1", "q2"]

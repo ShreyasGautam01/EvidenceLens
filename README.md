@@ -75,8 +75,10 @@ evidencelens ask QUESTION      # grounded, cited answer (--planner, --no-mmr, --
 evidencelens trace list        # recent query traces
 evidencelens trace show ID     # every stage of one trace
 evidencelens eval run DATASET  # retrieval ablation with reproducible reports
-evidencelens eval validate D  # validate a gold dataset
-evidencelens eval answers D   # answer correctness, citations, abstention, risk
+evidencelens eval validate D  # validate a gold dataset (--corpus resolves labels)
+evidencelens eval stats D     # dataset composition and label density
+evidencelens eval answers D   # answer matrix: correctness, citations, abstention, risk
+evidencelens eval claims D    # verifier accuracy on labeled claims
 evidencelens serve            # local API + trace inspector at http://127.0.0.1:8000
 ```
 
@@ -157,4 +159,5 @@ CI runs the same checks on every push to `main` and on pull requests.
 - [Evaluation](docs/evaluation.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Experiment log](docs/experiments/2026-12-14-edge-case-sweep.md)
+- [Wave 1 evaluation results](docs/experiments/2026-12-14-wave1-evaluation.md)
 - [Examples](examples/README.md)

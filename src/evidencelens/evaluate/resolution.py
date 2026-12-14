@@ -13,9 +13,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from evidencelens.errors import EvaluationError
-from evidencelens.evaluate.dataset import EvalQuestion
+from evidencelens.evaluate.dataset import EvalDataset, EvalQuestion
 from evidencelens.index.generations import active_generation
 from evidencelens.store.database import Database
+
+
+@dataclass(frozen=True)
+class LabelIssue:
+    """A dataset label that cannot be resolved against the local corpus."""
+
+    question_id: str
+    problem: str
 
 
 @dataclass(frozen=True)
@@ -145,3 +153,24 @@ def _grade_span(
     for row in rows:
         unit_id = str(row["id"])
         grades[unit_id] = max(grades.get(unit_id, 0), relevance)
+
+
+def validate_dataset_against_corpus(database: Database, dataset: EvalDataset) -> list[LabelIssue]:
+    """Resolve every label without raising, collecting all problems."""
+    issues: list[LabelIssue] = []
+    for question in dataset.questions:
+        has_labels = bool(
+            question.expected_evidence
+            or question.expected_phrases
+            or question.relevant_document_ids
+        )
+        if not has_labels:
+            continue
+        try:
+            resolved = resolve_question(database, question)
+        except EvaluationError as exc:
+            issues.append(LabelIssue(question.id, str(exc)))
+            continue
+        if not resolved.grades and question.answerable:
+            issues.append(LabelIssue(question.id, "labels matched no indexed units"))
+    return issues

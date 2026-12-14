@@ -1,21 +1,38 @@
 """Evaluation: gold datasets, metrics, ablations and answer-level reports."""
 
 from evidencelens.evaluate.answers import (
+    ANSWER_CONFIGS,
+    AnswerConfig,
+    AnswerConfigResult,
     AnswerJudge,
+    AnswerMatrixReport,
     AnswerReport,
     AnswerScore,
     JudgeVerdict,
     LLMJudge,
+    evaluate_answer_matrix,
     evaluate_answers,
 )
+from evidencelens.evaluate.claims import (
+    ClaimDataset,
+    ClaimEvalReport,
+    ClaimScore,
+    LabeledAnswer,
+    LabeledClaim,
+    evaluate_verifier,
+    load_claim_dataset,
+)
 from evidencelens.evaluate.dataset import (
+    DatasetStats,
     EvalDataset,
     EvalQuestion,
     EvidenceLabel,
     dataset_hash,
+    dataset_stats,
     load_dataset,
 )
 from evidencelens.evaluate.metrics import (
+    bootstrap_ci,
     graded_ndcg_at_k,
     mean,
     precision_at_k,
@@ -23,7 +40,12 @@ from evidencelens.evaluate.metrics import (
     reciprocal_rank,
     source_coverage,
 )
-from evidencelens.evaluate.resolution import ResolvedQuestion, resolve_question
+from evidencelens.evaluate.resolution import (
+    LabelIssue,
+    ResolvedQuestion,
+    resolve_question,
+    validate_dataset_against_corpus,
+)
 from evidencelens.evaluate.runner import (
     DEFAULT_CONFIGS,
     AblationReport,
@@ -34,23 +56,39 @@ from evidencelens.evaluate.runner import (
 )
 
 __all__ = [
+    "ANSWER_CONFIGS",
     "DEFAULT_CONFIGS",
     "AblationReport",
+    "AnswerConfig",
+    "AnswerConfigResult",
     "AnswerJudge",
+    "AnswerMatrixReport",
     "AnswerReport",
     "AnswerScore",
+    "ClaimDataset",
+    "ClaimEvalReport",
+    "ClaimScore",
     "ConfigResult",
+    "DatasetStats",
     "EvalDataset",
     "EvalQuestion",
     "EvidenceLabel",
     "JudgeVerdict",
     "LLMJudge",
+    "LabelIssue",
+    "LabeledAnswer",
+    "LabeledClaim",
     "QuestionScore",
     "ResolvedQuestion",
     "RetrievalConfig",
+    "bootstrap_ci",
     "dataset_hash",
+    "dataset_stats",
+    "evaluate_answer_matrix",
     "evaluate_answers",
+    "evaluate_verifier",
     "graded_ndcg_at_k",
+    "load_claim_dataset",
     "load_dataset",
     "mean",
     "precision_at_k",
@@ -59,4 +97,5 @@ __all__ = [
     "resolve_question",
     "run_ablation",
     "source_coverage",
+    "validate_dataset_against_corpus",
 ]

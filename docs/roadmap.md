@@ -30,3 +30,13 @@ Driven by an external architecture review. Work is gated on measured evidence.
 | R4 Query reasoning | dependent multi-hop, aggregative map-reduce, conversation state, comparative criteria | complete |
 | R5 Document intelligence | committed PDF fixtures, layout improvements, format honesty | complete |
 | R6 Product/ops | API safeguards, trace manifest, scaling study and ANN port | complete |
+
+## Improvement waves (post-remediation)
+
+| Wave | Scope | Status |
+|---|---|---|
+| I1 Evaluation tooling | stats, corpus validation, held-out guard, answer matrix, claim-level evaluation, expanded demo set | tooling complete; expert-labeled 100-question set pending |
+| I2 Verification accuracy | claim extraction, verifier prompt, NLI decision | planned |
+| I3 Multilingual retrieval | CJK tokenizer spike and decision | planned |
+| I4 Document intelligence | multi-column PDF, table-aware answering | planned |
+| I5 Scale and ops | synthetic-vector scaling, ANN decision | planned |

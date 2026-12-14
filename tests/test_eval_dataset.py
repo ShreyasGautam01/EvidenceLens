@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from evidencelens.errors import EvaluationError
-from evidencelens.evaluate.dataset import dataset_hash, load_dataset
+from evidencelens.evaluate.dataset import dataset_hash, dataset_stats, load_dataset
 
 
 def _write(tmp_path: Path, payload: dict[str, Any]) -> Path:
@@ -170,3 +170,26 @@ def test_invalid_split_and_relevance_are_rejected(tmp_path: Path) -> None:
                 },
             )
         )
+
+
+def test_dataset_stats(tmp_path: Path) -> None:
+    payload = {
+        "schema_version": 2,
+        "name": "stats",
+        "questions": [
+            {
+                "id": "q1",
+                "question": "a",
+                "type": "lookup",
+                "expected_evidence": [{"quote": "x"}, {"quote": "x"}],
+            },
+            {"id": "q2", "question": "b", "type": "comparative", "answerable": False},
+        ],
+    }
+    stats = dataset_stats(load_dataset(_write(tmp_path, payload)))
+    assert stats.questions == 2
+    assert stats.answerable == 1
+    assert stats.unanswerable == 1
+    assert stats.evidence_labels == 2
+    assert stats.duplicate_quotes == 1
+    assert stats.by_type == {"comparative": 1, "lookup": 1}

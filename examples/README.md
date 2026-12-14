@@ -6,7 +6,11 @@ A tiny corpus and gold dataset for trying the pipeline end to end.
 uv run evidencelens --data-dir .demo db init
 uv run evidencelens --data-dir .demo add examples/corpus/*.md
 uv run evidencelens --data-dir .demo index
+uv run evidencelens --data-dir .demo eval validate examples/eval/questions.json --corpus
+uv run evidencelens --data-dir .demo eval stats examples/eval/questions.json
 uv run evidencelens --data-dir .demo eval run examples/eval/questions.json --output .demo/eval
+uv run evidencelens --data-dir .demo eval answers examples/eval/questions.json --configs baseline --limit 2
+uv run evidencelens --data-dir .demo eval claims examples/eval/claims.json
 ```
 
 The first `index` downloads the embedding model (~130 MB). Dataset questions label

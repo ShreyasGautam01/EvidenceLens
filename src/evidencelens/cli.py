@@ -7,6 +7,7 @@ import platform
 import sqlite3
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Never
@@ -22,11 +23,17 @@ from evidencelens.answer import AnswerService
 from evidencelens.config import Settings, load_settings
 from evidencelens.errors import EvidenceLensError, IngestionError
 from evidencelens.evaluate import (
+    ANSWER_CONFIGS,
     DEFAULT_CONFIGS,
+    AnswerConfig,
     LLMJudge,
-    evaluate_answers,
+    dataset_stats,
+    evaluate_answer_matrix,
+    evaluate_verifier,
+    load_claim_dataset,
     load_dataset,
     run_ablation,
+    validate_dataset_against_corpus,
 )
 from evidencelens.generate.cache import CachingLLM
 from evidencelens.generate.llm import LLM, OpenAICompatibleLLM
@@ -42,6 +49,7 @@ from evidencelens.store.database import Database
 from evidencelens.store.migrations import LATEST_SCHEMA_VERSION
 from evidencelens.tracing import find_trace_ids, list_traces, load_trace
 from evidencelens.verify import VerificationMode
+from evidencelens.verify.support import LLMClaimVerifier
 
 app = typer.Typer(
     name="evidencelens",
@@ -699,6 +707,13 @@ def eval_run(
         Path | None,
         typer.Option("--output", help="Directory for JSON and Markdown reports."),
     ] = None,
+    allow_heldout: Annotated[
+        bool,
+        typer.Option(
+            "--allow-heldout",
+            help="Permit running the held-out split (release decisions only).",
+        ),
+    ] = False,
 ) -> None:
     """Run a retrieval ablation over a gold dataset."""
     settings = _settings(ctx)
@@ -710,6 +725,8 @@ def eval_run(
         dataset = load_dataset(dataset_path)
     except EvidenceLensError as exc:
         _fail(str(exc))
+    if dataset.split == "heldout" and not allow_heldout:
+        _fail("dataset is held out; pass --allow-heldout only for release decisions")
 
     by_name = {config.name: config for config in DEFAULT_CONFIGS}
     selected = []
@@ -767,11 +784,45 @@ def eval_run(
         console.print(f"wrote {json_path} and {md_path}")
 
 
-@eval_app.command("validate")
-def eval_validate(
+@eval_app.command("stats")
+def eval_stats(
     dataset_path: Annotated[Path, typer.Argument(help="Gold dataset JSON file.")],
 ) -> None:
-    """Validate a gold dataset file."""
+    """Show dataset composition and label density."""
+    try:
+        dataset = load_dataset(dataset_path)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+    stats = dataset_stats(dataset)
+
+    table = Table(title=f"Dataset: {dataset.name} ({dataset.split})")
+    table.add_column("metric")
+    table.add_column("value", justify="right")
+    table.add_row("schema", f"v{dataset.schema_version}")
+    table.add_row("questions", str(stats.questions))
+    table.add_row("answerable", str(stats.answerable))
+    table.add_row("unanswerable", str(stats.unanswerable))
+    table.add_row("evidence labels", str(stats.evidence_labels))
+    table.add_row("questions with aspects", str(stats.questions_with_aspects))
+    table.add_row("average aspects", f"{stats.average_aspects:.2f}")
+    table.add_row("duplicate quotes", str(stats.duplicate_quotes))
+    table.add_row(
+        "types",
+        ", ".join(f"{name}: {count}" for name, count in stats.by_type.items()),
+    )
+    console.print(table)
+
+
+@eval_app.command("validate")
+def eval_validate(
+    ctx: typer.Context,
+    dataset_path: Annotated[Path, typer.Argument(help="Gold dataset JSON file.")],
+    corpus: Annotated[
+        bool,
+        typer.Option("--corpus", help="Also resolve labels against the local index."),
+    ] = False,
+) -> None:
+    """Validate a gold dataset file, optionally against the local corpus."""
     try:
         dataset = load_dataset(dataset_path)
     except EvidenceLensError as exc:
@@ -781,18 +832,39 @@ def eval_validate(
         f" {len(dataset.questions)} questions)"
     )
 
+    if corpus:
+        database = Database(_settings(ctx).database_path)
+        if not database.exists():
+            _fail("database not initialised; run 'evidencelens db init'")
+        issues = validate_dataset_against_corpus(database, dataset)
+        if issues:
+            for issue in issues:
+                err_console.print(f"[red]{issue.question_id}:[/red] {issue.problem}")
+            raise typer.Exit(code=1)
+        console.print("corpus labels: all resolved")
+
 
 @eval_app.command("answers")
 def eval_answers(
     ctx: typer.Context,
     dataset_path: Annotated[Path, typer.Argument(help="Gold dataset JSON file.")],
     top_k: Annotated[int, typer.Option("--top-k", "-k", min=1, max=50)] = 8,
-    verification_mode: Annotated[
-        str, typer.Option("--verification", help="Claim verification: off, basic or strict.")
-    ] = "basic",
+    configs: Annotated[
+        str, typer.Option("--configs", help="Comma-separated answer config names.")
+    ] = "baseline",
+    limit: Annotated[
+        int | None, typer.Option("--limit", min=1, help="Evaluate only the first N questions.")
+    ] = None,
     output: Annotated[
         Path | None, typer.Option("--output", help="Write a Markdown report.")
     ] = None,
+    allow_heldout: Annotated[
+        bool,
+        typer.Option(
+            "--allow-heldout",
+            help="Permit running the held-out split (release decisions only).",
+        ),
+    ] = False,
 ) -> None:
     """Evaluate answers: correctness, citations, abstention and selective risk."""
     settings = _settings(ctx)
@@ -802,38 +874,118 @@ def eval_answers(
 
     try:
         dataset = load_dataset(dataset_path)
-        verification = VerificationMode(verification_mode)
-    except (EvidenceLensError, ValueError) as exc:
+    except EvidenceLensError as exc:
         _fail(str(exc))
+    if dataset.split == "heldout" and not allow_heldout:
+        _fail("dataset is held out; pass --allow-heldout only for release decisions")
+
+    if limit is not None:
+        dataset = replace(dataset, questions=dataset.questions[:limit])
+
+    by_name = dict(ANSWER_CONFIGS)
+    selected = []
+    for name in (part.strip() for part in configs.split(",")):
+        if not name:
+            continue
+        if name not in by_name:
+            _fail(f"unknown answer config '{name}'; available: {', '.join(by_name)}")
+        selected.append(by_name[name])
+    if not selected:
+        _fail("no answer configs selected")
 
     llm = _llm(settings)
-    retriever = HybridRetriever(
-        database,
-        FastEmbedEmbedder(settings.embedding_model),
-        CrossEncoderReranker(settings.reranker_model),
-    )
-    service = AnswerService(database, retriever, llm, verification=verification)
+    embedder = FastEmbedEmbedder(settings.embedding_model)
+    reranker = CrossEncoderReranker(settings.reranker_model)
+
+    def factory(config: AnswerConfig) -> AnswerService:
+        planner = HeuristicPlanner() if config.planner == "heuristic" else LLMPlanner(llm)
+        retriever = HybridRetriever(database, embedder, reranker)
+        return AnswerService(
+            database,
+            retriever,
+            llm,
+            planner=planner,
+            verification=config.verification,
+            use_mmr=config.mmr,
+            expand_context=config.expand,
+            multi_hop=config.multi_hop,
+            map_reduce=config.map_reduce,
+        )
+
+    console.print(f"evaluating {len(selected)} config(s) x {len(dataset.questions)} question(s)")
     try:
-        report = evaluate_answers(database, dataset, service, LLMJudge(llm), top_k=top_k)
+        report = evaluate_answer_matrix(
+            database,
+            dataset,
+            factory,
+            LLMJudge(llm),
+            configs=selected,
+            top_k=top_k,
+            llm_model=settings.llm_model,
+            judge_model=settings.llm_model,
+        )
     except EvidenceLensError as exc:
         _fail(str(exc))
 
     table = Table(title=f"Answer evaluation: {dataset.name} ({dataset.split})")
+    table.add_column("config")
+    table.add_column("correctness", justify="right")
+    table.add_column("citation P", justify="right")
+    table.add_column("citation R", justify="right")
+    table.add_column("abstention P", justify="right")
+    table.add_column("abstention R", justify="right")
+    table.add_column("coverage", justify="right")
+    table.add_column("risk", justify="right")
+    for result in report.results:
+        answer_report = result.report
+        table.add_row(
+            result.config.name,
+            f"{answer_report.mean_correctness:.3f}",
+            f"{answer_report.citation_precision:.3f}",
+            f"{answer_report.citation_recall:.3f}",
+            "n/a"
+            if answer_report.abstention_precision is None
+            else f"{answer_report.abstention_precision:.3f}",
+            "n/a"
+            if answer_report.abstention_recall is None
+            else f"{answer_report.abstention_recall:.3f}",
+            f"{answer_report.coverage:.3f}",
+            f"{answer_report.risk:.3f}",
+        )
+    console.print(table)
+
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(report.to_markdown(), encoding="utf-8")
+        console.print(f"wrote {output}")
+
+
+@eval_app.command("claims")
+def eval_claims(
+    ctx: typer.Context,
+    dataset_path: Annotated[Path, typer.Argument(help="Claim dataset JSON file.")],
+    output: Annotated[
+        Path | None, typer.Option("--output", help="Write a Markdown report.")
+    ] = None,
+) -> None:
+    """Measure verifier accuracy on human-labeled claims."""
+    settings = _settings(ctx)
+    try:
+        dataset = load_claim_dataset(dataset_path)
+    except EvidenceLensError as exc:
+        _fail(str(exc))
+
+    llm = _llm(settings)
+    report = evaluate_verifier(dataset, LLMClaimVerifier(llm))
+
+    table = Table(title=f"Claim verification: {dataset.name}")
     table.add_column("metric")
     table.add_column("value", justify="right")
-    table.add_row("mean correctness", f"{report.mean_correctness:.3f}")
-    table.add_row("citation precision", f"{report.citation_precision:.3f}")
-    table.add_row("citation recall", f"{report.citation_recall:.3f}")
-    table.add_row(
-        "abstention precision",
-        "n/a" if report.abstention_precision is None else f"{report.abstention_precision:.3f}",
-    )
-    table.add_row(
-        "abstention recall",
-        "n/a" if report.abstention_recall is None else f"{report.abstention_recall:.3f}",
-    )
-    table.add_row("coverage", f"{report.coverage:.3f}")
-    table.add_row("risk at coverage", f"{report.risk:.3f}")
+    table.add_row("claims", str(len(report.scores)))
+    table.add_row("accuracy", f"{report.accuracy:.3f}")
+    table.add_row("macro F1", f"{report.macro_f1:.3f}")
+    for verdict, value in report.per_verdict_f1.items():
+        table.add_row(f"F1 {verdict}", f"{value:.3f}")
     console.print(table)
 
     if output is not None:

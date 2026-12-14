@@ -155,3 +155,57 @@ def test_eval_validate_rejects_bad_dataset(tmp_path: Path) -> None:
     dataset.write_text('{"name": "x", "questions": []}', encoding="utf-8")
     result = runner.invoke(app, ["eval", "validate", str(dataset)])
     assert result.exit_code == 1
+
+
+def test_eval_stats_and_corpus_validation(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    source = tmp_path / "note.md"
+    source.write_text("# Note\n\nReciprocal Rank Fusion combines rankings.\n", encoding="utf-8")
+    runner.invoke(app, ["--data-dir", str(data_dir), "add", str(source)])
+    runner.invoke(app, ["--data-dir", str(data_dir), "index", "--no-embeddings"])
+
+    dataset = tmp_path / "questions.json"
+    dataset.write_text(
+        '{"schema_version": 2, "name": "mini", "questions": [{"id": "q1",'
+        ' "question": "How?", "expected_evidence": [{"quote": "Reciprocal Rank Fusion"}]}]}',
+        encoding="utf-8",
+    )
+
+    stats = runner.invoke(app, ["eval", "stats", str(dataset)])
+    assert stats.exit_code == 0, stats.output
+    assert "questions" in stats.output
+
+    valid = runner.invoke(
+        app, ["--data-dir", str(data_dir), "eval", "validate", str(dataset), "--corpus"]
+    )
+    assert valid.exit_code == 0, valid.output
+    assert "all resolved" in valid.output
+
+    bad = tmp_path / "bad.json"
+    bad.write_text(
+        '{"schema_version": 2, "name": "bad", "questions": [{"id": "q1",'
+        ' "question": "How?", "expected_evidence": [{"quote": "not present"}]}]}',
+        encoding="utf-8",
+    )
+    invalid = runner.invoke(
+        app, ["--data-dir", str(data_dir), "eval", "validate", str(bad), "--corpus"]
+    )
+    assert invalid.exit_code == 1
+
+
+def test_eval_run_refuses_heldout_split(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    runner.invoke(app, ["--data-dir", str(data_dir), "db", "init"])
+    dataset = tmp_path / "heldout.json"
+    dataset.write_text(
+        '{"schema_version": 2, "name": "held", "split": "heldout", "questions":'
+        ' [{"id": "q1", "question": "How?", "expected_phrases": ["answer"]}]}',
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        app,
+        ["--data-dir", str(data_dir), "eval", "run", str(dataset), "--configs", "lexical"],
+    )
+    assert result.exit_code == 1
+    assert "held out" in result.output
